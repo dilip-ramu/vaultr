@@ -19,8 +19,9 @@ import { useMemo, useState } from 'react'
 import { useBalanceVisibility } from '@/components/shared/BalanceVisibility'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { CheckCircle2, DollarSign, Clock, Loader2, Truck, FileText, Filter, Pencil, Trash2, Plus } from 'lucide-react'
+import { CheckCircle2, DollarSign, Clock, Loader2, Truck, FileText, Filter, Pencil, Trash2, Plus, Download } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { downloadRouteAsTextPdf } from '@/lib/pdf/downloadElementPdf'
 import MarkPaidModal from '@/components/recoverables/invoices/MarkPaidModal'
 import type { RecoverableInvoice } from '@/lib/recoverables/types'
 import { notify } from '@/components/shared/Toast'
@@ -92,6 +93,7 @@ export default function UnifiedInvoicesClient({ invoices, reimbursableCustomerId
   const [markingId,  setMarkingId]  = useState<string | null>(null)
   const [payFor,     setPayFor]     = useState<RecoverableInvoice | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const [filterType,   setFilterType]   = useState<'all' | 'tax_invoice' | 'reimbursement'>('all')
   const [filterStatus, setFilterStatus] = useState<'all' | 'open' | 'paid'>('all')
 
@@ -127,6 +129,27 @@ export default function UnifiedInvoicesClient({ invoices, reimbursableCustomerId
       router.refresh()
     } finally {
       setDeletingId(null)
+    }
+  }
+
+  /** The printable copy of an invoice, which is not the same page for both
+   *  kinds. Downloading used to mean opening the invoice first and finding
+   *  the button in there; the list has it now, because wanting a PDF of a
+   *  bill is not a reason to open the thing that can change it. */
+  function printHref(inv: Invoice): string {
+    return inv.invoice_type === 'reimbursement'
+      ? `/reimbursables/invoices/${inv.id}/print`
+      : `/recoverables/invoices/${inv.id}/print`
+  }
+
+  async function handleDownload(inv: Invoice) {
+    setDownloadingId(inv.id)
+    try {
+      await downloadRouteAsTextPdf(printHref(inv), `${inv.invoice_number || 'Invoice'}.pdf`)
+    } catch {
+      notify('Could not build that PDF. Open the invoice and try from there.', 'error')
+    } finally {
+      setDownloadingId(null)
     }
   }
 
@@ -269,6 +292,8 @@ export default function UnifiedInvoicesClient({ invoices, reimbursableCustomerId
               isReimbursableCustomer={!!inv.customer_id && reimbursableSet.has(inv.customer_id)}
               onMarkPaid={handleMarkPaid}
               onDelete={handleDelete}
+              onDownload={handleDownload}
+              downloading={downloadingId === inv.id}
               editHref={editHref(inv)}
               marking={markingId  === inv.id}
               deleting={deletingId === inv.id}
@@ -311,15 +336,18 @@ function FilterPill({
 }
 
 function InvoiceRow({
-  invoice, isReimbursableCustomer, onMarkPaid, onDelete, editHref, marking, deleting,
+  invoice, isReimbursableCustomer, onMarkPaid, onDelete, onDownload, editHref,
+  marking, deleting, downloading,
 }: {
   invoice: Invoice
   isReimbursableCustomer: boolean
   onMarkPaid: (inv: Invoice) => void
   onDelete:   (inv: Invoice) => void
+  onDownload: (inv: Invoice) => void
   editHref:   string
   marking:    boolean
   deleting:   boolean
+  downloading: boolean
 }) {
   const isReimbursement = invoice.invoice_type === 'reimbursement'
   const isPaid          = invoice.status === 'paid'
@@ -395,6 +423,18 @@ function InvoiceRow({
             {marking ? <Loader2 className="w-3.5 h-3.5 animate-spin inline" /> : 'Mark paid'}
           </button>
         )}
+        {/* Download — the PDF without opening the invoice. The same text
+            PDF the invoice's own page produces, from the same print view. */}
+        <button
+          onClick={() => onDownload(invoice)}
+          disabled={downloading}
+          className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-[var(--surface-2)] transition-colors disabled:opacity-50"
+          title={`Download ${invoice.invoice_number} as PDF`}
+        >
+          {downloading
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--text-muted)' }} />
+            : <Download className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />}
+        </button>
         {/* Edit — opens the detail page (courier) or the builder with the
             existing invoice loaded (reimbursement). */}
         <Link
