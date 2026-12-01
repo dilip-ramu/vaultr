@@ -45,6 +45,9 @@ export interface CostRow { id: string; name: string; sign: number; basis: CostLi
 export interface DocRow { id: string; doc_type: string; number: string; date: string; total: number }
 export interface CustInvRow {
   id: string; invoice_number: string; invoice_date: string; total: number; currency: string; status: string
+  /** What is still owed on it. Missing on an invoice raised before the
+   *  column existed, where the whole total is still owed. */
+  balance_due?: number | null
   /** How much of this invoice belongs to THIS order. Differs from the total
    *  on an invoice that covers two POs. */
   share?: number
@@ -160,6 +163,29 @@ export default function OrderSheet(p: Props) {
       .reduce((t, r) => t + Number(r.settled_fx || 0), 0)
     return Math.max(0, Math.round((invoiced - settled) * 100) / 100)
   }, [p.custInvoices, p.payments, order.currency])
+
+  // The paper on this order with money still on it. The payment card reads
+  // this to offer "settle it and mark them paid" rather than making you go
+  // to the invoices page afterwards and remember which ones.
+  const openInvoices = useMemo(() => {
+    const open = p.custInvoices.filter(i =>
+      i.status !== 'paid' && i.status !== 'cancelled' && i.status !== 'draft')
+    return {
+      count: open.length,
+      total: Math.round(open.reduce((t, i) =>
+        t + (Number(i.balance_due ?? i.total) || 0), 0) * 100) / 100,
+      currency: open[0]?.currency || order.currency,
+    }
+  }, [p.custInvoices, order.currency])
+
+  const openBills = useMemo(() => {
+    const open = p.bills.filter(b => !b.is_paid)
+    return {
+      count: open.length,
+      total: Math.round(open.reduce((t, b) => t + (Number(b.amount) || 0), 0) * 100) / 100,
+      currency: open[0]?.currency || 'INR',
+    }
+  }, [p.bills])
 
   const margin = useMemo(() => computeMargin({
     customerValuePlanned: planned.customerValue,
@@ -652,6 +678,8 @@ export default function OrderSheet(p: Props) {
       )}
 
       <OrderPayments
+        openInvoices={openInvoices}
+        openBills={openBills}
         orderId={order.id}
         orderNumber={order.number}
         customerPoNo={order.customer_po_no}

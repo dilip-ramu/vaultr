@@ -13,6 +13,7 @@ import {
 } from '@/lib/orders/payments'
 import { paymentSlipDocModel, paymentSlipFilename, type PaymentSlipInput } from '@/lib/orders/paymentSlip'
 import { computeReceipt, receiptWorkings, blendedRate, type AdjustmentCurrency, type AdjustmentSign } from '@/lib/orders/receipt'
+import { settledFromRow } from '@/lib/orders/settleRunner'
 
 export interface OrderPaymentRow {
   id: string
@@ -30,6 +31,8 @@ export interface OrderPaymentRow {
   settled_fx: number | null
   remittance_inr: number | null
   bank_charges: number | null
+  /** The paper this payment marked as paid, so deleting it can put it back. */
+  settled?: unknown
 }
 
 interface Props {
@@ -54,6 +57,16 @@ interface Props {
   invoiceFxOutstanding: number
   /** Letterhead for the slip. */
   brand: Omit<PaymentSlipInput, 'number' | 'kind' | 'amount' | 'date' | 'orderNumber'>
+  /** Customer invoices on this order with money still on them. */
+  openInvoices: OpenPaperSummary
+  /** Supplier bills on this order still to be paid. */
+  openBills: OpenPaperSummary
+}
+
+export interface OpenPaperSummary {
+  count: number
+  total: number
+  currency: string
 }
 
 const card = { borderColor: 'var(--border)', background: 'var(--surface)' }
@@ -63,9 +76,13 @@ const card = { borderColor: 'var(--border)', background: 'var(--surface)' }
  * paid out with nothing collected yet is the case worth seeing, and a single
  * combined figure hides exactly that.
  */
-function Side({ title, paperLabel, paper, moved, advances, balance, party, emptyHint }: {
+function Side({ title, paperLabel, paper, moved, advances, balance, party, emptyHint, open, onSettle }: {
   title: string; paperLabel: string; paper: number; moved: number; advances: number
   balance: number; party: PaymentParty; emptyHint: string
+  /** The paper on this side still carrying money. */
+  open?: OpenPaperSummary
+  /** Offered only when there is something to settle and the order is open. */
+  onSettle?: () => void
 }) {
   const words = balanceWords(balance, party)
   const good = party === 'customer' ? balance <= 0 : balance <= 0
@@ -87,6 +104,21 @@ function Side({ title, paperLabel, paper, moved, advances, balance, party, empty
               : <><b className="tabular-nums" style={{ color: good ? 'var(--income)' : 'var(--expense)' }}>{money(Math.abs(balance))}</b>
                   <span style={{ color: 'var(--text-muted)' }}> {words}</span></>}
           </div>
+          {/* The paper behind the figure. Saying how many are still open is
+              the difference between "they owe us" and "these two invoices
+              are the ones to chase". */}
+          {open && open.count > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <span className="text-[11.5px]" style={{ color: 'var(--text-faint)' }}>
+                {open.count} {party === 'customer' ? 'invoice' : 'bill'}{open.count === 1 ? '' : 's'} still open
+              </span>
+              {onSettle && (
+                <button onClick={onSettle} className="text-[11.5px] font-bold" style={{ color: 'var(--brand)' }}>
+                  {party === 'customer' ? 'Record the receipt' : 'Pay the supplier'}
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>
@@ -111,6 +143,10 @@ export default function OrderPayments(p: Props) {
   const [customerId, setCustomerId] = useState('')
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
+  // Mark the order's own paper paid along with the payment. On by default:
+  // a receipt that leaves its invoice open is the thing people forget, and
+  // it is the reason the same money gets chased twice.
+  const [settle, setSettle] = useState(true)
 
   // A foreign-currency receipt: what came in, what the bank took, and what
   // the customer actually settled. The rate is worked out, never typed.
@@ -143,6 +179,22 @@ export default function OrderPayments(p: Props) {
   const customerOwed = partyBalance(p.invoicedTotal, p.payments, 'customer')
   const accountName = (id: string | null) => p.accounts.find(a => a.id === id)?.name ?? null
 
+  // The paper behind whichever side the form is on.
+  const openPaper = party === 'customer' ? p.openInvoices : p.openBills
+  const paperWord = party === 'customer' ? 'invoice' : 'bill'
+
+  /** Open the form already filled in to clear one side outright. */
+  function settleInFull(side: PaymentParty) {
+    const paper = side === 'customer' ? p.openInvoices : p.openBills
+    setParty(side)
+    setKind('settlement')
+    setSettle(true)
+    if (side === 'customer' && fxModeFor(side)) setInvoiceFx(String(paper.total))
+    else setAmount(String(paper.total))
+    setAdding(true)
+  }
+  function fxModeFor(side: PaymentParty) { return isExport && side === 'customer' }
+
   async function add() {
     const partyName = party === 'customer'
       ? (p.customers.find(c => c.id === customerId)?.name ?? p.customerName)
@@ -164,6 +216,7 @@ export default function OrderPayments(p: Props) {
           ...input,
           supplierId: party === 'supplier' ? (supplierId || null) : null,
           customerId: party === 'customer' ? (customerId || null) : null,
+          settle: settle && openPaper.count > 0,
           ...(fxMode && n(remittance) > 0 ? {
             fx: {
               remittanceInr: n(remittance), bankCharges: n(bankCharges),
@@ -176,7 +229,9 @@ export default function OrderPayments(p: Props) {
       })
       const data = await res.json()
       if (!res.ok) { notify(data.error ?? 'Could not record that', 'error'); return }
-      notify(`${kindLabel(kind, party)} recorded — the bank entry is posted too`, 'success')
+      notify(data.settleNote
+        ? `${kindLabel(kind, party)} recorded. ${data.settleNote}`
+        : `${kindLabel(kind, party)} recorded — the bank entry is posted too`, 'success')
       setAdding(false); setAmount(''); setReference(''); setNote('')
       setRemittance(''); setBankCharges(''); setInvoiceFx(''); setAdjAmount(''); setAdjReason('')
       router.refresh()
@@ -184,11 +239,19 @@ export default function OrderPayments(p: Props) {
   }
 
   async function remove(row: OrderPaymentRow) {
+    // A payment that settled paper takes that back too, and the person
+    // deleting it should know before, not find out on the invoices page.
+    const settledHere = settledFromRow(row.settled)
+    const alsoWord = settledHere.length > 0
+      ? ` ${settledHere.length === 1 ? 'The ' : `The ${settledHere.length} `}${
+          settledHere[0].side === 'customer' ? 'invoice' : 'bill'}${
+          settledHere.length === 1 ? '' : 's'} it marked as paid goes back to unpaid.`
+      : ''
     const ok = await confirmDialog({
       title: `Delete this ${kindLabel(row.kind, row.party).toLowerCase()}?`,
-      message: row.transaction_id
+      message: (row.transaction_id
         ? `${money(row.amount)} on ${row.paid_date}. The bank entry it posted goes with it, and the account balance changes.`
-        : `${money(row.amount)} on ${row.paid_date}. There is no bank entry linked to it.`,
+        : `${money(row.amount)} on ${row.paid_date}. There is no bank entry linked to it.`) + alsoWord,
       confirmLabel: 'Delete',
       danger: true,
     })
@@ -251,12 +314,16 @@ export default function OrderPayments(p: Props) {
           title="From the customer" paperLabel="Invoiced"
           paper={p.invoicedTotal} moved={customerSide.net} advances={customerSide.advances}
           balance={customerOwed} party="customer"
+          open={p.openInvoices}
+          onSettle={p.locked ? undefined : () => settleInFull('customer')}
           emptyHint="Nothing invoiced yet — attach a customer invoice below and this fills in."
         />
         <Side
           title="To the supplier" paperLabel="Billed"
           paper={p.billedTotal} moved={supplierSide.net} advances={supplierSide.advances}
           balance={supplierOwed} party="supplier"
+          open={p.openBills}
+          onSettle={p.locked ? undefined : () => settleInFull('supplier')}
           emptyHint="Nothing billed yet — attach a supplier bill below and this fills in."
         />
       </div>
@@ -396,6 +463,22 @@ export default function OrderPayments(p: Props) {
           )}
           <input value={note} onChange={e => setNote(e.target.value)} placeholder="What this payment is for — 30% on order confirmation, say"
             className="w-full px-3 py-2 rounded-lg border text-sm mt-3" style={iStyle} />
+
+          {/* The bookwork that used to be left undone. A receipt posted the
+              bank entry and the invoice behind it stayed open, so the same
+              money got chased twice. Oldest first, as far as the money goes. */}
+          {openPaper.count > 0 && (
+            <label className="flex items-start gap-2 mt-3 cursor-pointer">
+              <input type="checkbox" checked={settle} onChange={e => setSettle(e.target.checked)} className="mt-0.5" />
+              <span className="text-[12.5px]" style={{ color: 'var(--text)' }}>
+                Also mark the {openPaper.count === 1 ? `${paperWord}` : `${openPaper.count} ${paperWord}s`} on this order as paid
+                <span className="block text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                  {money(openPaper.total)} still open. Oldest first, as far as this payment goes — no second bank entry.
+                </span>
+              </span>
+            </label>
+          )}
+
           <div className="flex justify-end gap-2 mt-3">
             <button onClick={() => setAdding(false)} className="px-3.5 py-2 rounded-xl text-[13px] font-bold" style={{ background: 'var(--surface)', color: 'var(--text)' }}>Cancel</button>
             <button onClick={add} disabled={busy} className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-white text-[13px] font-bold disabled:opacity-60" style={{ background: 'var(--brand)' }}>

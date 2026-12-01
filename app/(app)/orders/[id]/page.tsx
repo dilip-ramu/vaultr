@@ -41,7 +41,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     supabase.from('order_lines').select('*').eq('order_id', id).order('line_number'),
     supabase.from('order_costs').select('*').eq('order_id', id).order('line_number'),
     supabase.from('documents').select('id, doc_type, number, date, total').eq('user_id', uid).eq('order_id', id).order('date', { ascending: false }),
-    supabase.from('recoverable_invoices').select('id, invoice_number, invoice_date, total, currency, status').eq('user_id', uid).eq('order_id', id).order('invoice_date', { ascending: false }),
+    supabase.from('recoverable_invoices').select('id, invoice_number, invoice_date, total, balance_due, currency, status').eq('user_id', uid).eq('order_id', id).order('invoice_date', { ascending: false }),
     supabase.from('supplier_invoices').select('id, invoice_number, invoice_date, amount, currency, is_paid').eq('user_id', uid).eq('order_id', id).order('invoice_date', { ascending: false }),
     // The attach picker: anything not already on an order. The sell side is
     // narrowed to THIS customer — offering you another customer's sales order

@@ -2,13 +2,18 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { paymentProblem, paymentTransaction, type PaymentKind, type PaymentParty } from '@/lib/orders/payments'
 import { computeReceipt, type Adjustment } from '@/lib/orders/receipt'
+import { settleForPayment, unsettleForPayment, settledFromRow } from '@/lib/orders/settleRunner'
 
 /**
  * Payments against an order.
  *
- * POST   records one and posts the bank entry it is.
+ * POST   records one and posts the bank entry it is. With settle: true it
+ *        also marks the order's own paper paid — the customer invoices on a
+ *        receipt, the supplier bills on a payment out — oldest first, as far
+ *        as the money goes. No second bank entry is posted for that: the
+ *        money moved once.
  * DELETE removes one and the entry it posted — that exact entry, by id, and
- *        nothing else.
+ *        nothing else — and re-opens any paper that payment settled.
  *
  * The transaction is written FIRST and rolled back if the payment row fails.
  * The other order would leave a payment pointing at nothing, which reads on
@@ -117,7 +122,36 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: `Could not save the payment: ${error?.message ?? 'unknown error'}` }, { status: 500 })
   }
 
-  return NextResponse.json({ payment })
+  // Settle the order's own paper, if asked. This is bookwork on top of a
+  // payment that is already saved, so a failure here is reported and does
+  // not throw the payment away: the money did move.
+  let settleNote: string | null = null
+  if (body.settle === true) {
+    try {
+      const outcome = await settleForPayment({
+        sb: supabase, uid: user.id, orderId: id,
+        side: input.party === 'customer' ? 'customer' : 'supplier',
+        // An export invoice is written in the customer's currency, so the
+        // rupees that reached the bank cannot be set against it. The
+        // workings already say what the customer settled in that currency —
+        // that is the figure the invoice is measured in.
+        amount: receipt ? receipt.settledFx : (Number(draft.amount) || 0),
+        date: input.date,
+        reference: input.reference,
+      })
+      settleNote = outcome.words
+      if (outcome.records.length > 0) {
+        await supabase.from('order_payments')
+          .update({ settled: outcome.records })
+          .eq('id', payment.id).eq('user_id', user.id)
+      }
+    } catch (e) {
+      settleNote = `The payment is saved, but the paper could not be marked: ${
+        e instanceof Error ? e.message : 'unknown error'}`
+    }
+  }
+
+  return NextResponse.json({ payment, settleNote })
 }
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -130,8 +164,16 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { data: payment } = await supabase.from('order_payments')
-    .select('id, transaction_id').eq('id', paymentId).eq('order_id', id).eq('user_id', user.id).maybeSingle()
+    .select('id, transaction_id, settled').eq('id', paymentId).eq('order_id', id).eq('user_id', user.id).maybeSingle()
   if (!payment) return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
+
+  // Whatever this payment marked as paid goes back to unpaid first. Taking
+  // the money out of the bank and leaving the invoice settled would show an
+  // order as collected with nothing behind it.
+  const settled = settledFromRow((payment as { settled?: unknown }).settled)
+  if (settled.length > 0) {
+    await unsettleForPayment(supabase, user.id, settled)
+  }
 
   const { error } = await supabase.from('order_payments')
     .delete().eq('id', paymentId).eq('user_id', user.id)
