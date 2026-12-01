@@ -161,3 +161,39 @@ export function nothingBillableWords(orderLines: readonly OrderLineLike[], invoi
   if (billableLines(orderLines, invoiced).length === 0) return 'Everything that has shipped on this order is already invoiced.'
   return null
 }
+
+/**
+ * What an invoice is WORTH to the order, for the profit.
+ *
+ * Two things were wrong with using the invoice total.
+ *
+ * TAX IS NOT YOURS. An invoice of 8,400 plus 5% comes to 8,820, and the
+ * P/L read 8,820 against a planned 8,400 — a profit of 420 that belongs to
+ * the government. The goods value is the subtotal, before tax.
+ *
+ * AN INVOICE CAN COVER TWO ORDERS. Then only this order's share counts,
+ * and the tax comes off that share in the same proportion.
+ *
+ * Falls back to the total when there is no subtotal — an older invoice, or
+ * one with no tax on it, where the two are the same number anyway.
+ */
+export function goodsValue(i: {
+  total: number
+  subtotal?: number | null
+  /** This order's slice of the invoice, when it covers more than one. */
+  share?: number | null
+}): number {
+  const total = Number(i.total) || 0
+  const sub = Number(i.subtotal)
+  const goods = Number.isFinite(sub) && sub > 0 ? sub : total
+  const share = Number(i.share)
+
+  // No split, or a split we cannot scale: the goods value stands.
+  if (!Number.isFinite(share) || total <= 0 || Math.abs(share - total) < 0.005) {
+    return Math.round(goods * 100) / 100
+  }
+  // The share was worked out on the invoice's own lines, which are before
+  // tax or after it depending on the invoice. Scaling keeps the proportion
+  // either way.
+  return Math.round(goods * (share / total) * 100) / 100
+}

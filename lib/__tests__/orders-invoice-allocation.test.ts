@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  invoicedForOrder, ordersOnInvoice, isShared,
+  invoicedForOrder, ordersOnInvoice, isShared, goodsValue,
   billableLines, invoicedQtyByLine, nothingBillableWords,
   type InvoiceLike, type OrderLineLike,
 } from '@/lib/orders/invoiceAllocation'
@@ -159,5 +159,33 @@ describe('saying why there is nothing to invoice', () => {
 
   it('tells you when the order has no lines', () => {
     expect(nothingBillableWords([], {})).toContain('no lines')
+  })
+})
+
+describe('goodsValue — what an invoice is worth to the profit', () => {
+  it('leaves the tax out', () => {
+    // 8,400 of goods plus 5% is an 8,820 invoice. The 420 is the
+    // government's, and counting it made the order look more profitable
+    // than it was.
+    expect(goodsValue({ total: 8820, subtotal: 8400 })).toBe(8400)
+  })
+
+  it('uses the total when there is no tax split to go on', () => {
+    expect(goodsValue({ total: 8400 })).toBe(8400)
+    expect(goodsValue({ total: 8400, subtotal: 0 })).toBe(8400)
+    expect(goodsValue({ total: 8400, subtotal: null })).toBe(8400)
+  })
+
+  it('takes only this order\'s share, tax and all in proportion', () => {
+    // A 10,500 invoice (10,000 + 5%), of which 6,300 is this order.
+    expect(goodsValue({ total: 10500, subtotal: 10000, share: 6300 })).toBe(6000)
+  })
+
+  it('ignores a share that is simply the whole invoice', () => {
+    expect(goodsValue({ total: 8820, subtotal: 8400, share: 8820 })).toBe(8400)
+  })
+
+  it('does not divide by a zero invoice', () => {
+    expect(goodsValue({ total: 0, subtotal: 0, share: 500 })).toBe(0)
   })
 })
