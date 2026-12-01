@@ -38,6 +38,13 @@ export interface AuctionRow {
   auction_date?: string | null
 }
 
+/** A month a member still owes, so the clock on it is still running. */
+export interface OpenDueRow {
+  member_id: string
+  group_id: string
+  month_number: number
+}
+
 export interface Speed {
   /** Average days from auction to payment. Null when nothing can be measured. */
   days: number | null
@@ -47,9 +54,11 @@ export interface Speed {
   slowest: number | null
   /** Months cleared before the auction was even held. */
   early: number
+  /** Months still owed, counted as the days they have run so far. */
+  pending: number
 }
 
-const EMPTY: Speed = { days: null, months: 0, fastest: null, slowest: null, early: 0 }
+const EMPTY: Speed = { days: null, months: 0, fastest: null, slowest: null, early: 0, pending: 0 }
 
 /** Whole days from one ISO date to another. Negative when `to` is earlier. */
 export function daysApart(from: string, to: string): number | null {
@@ -69,6 +78,16 @@ export function daysApart(from: string, to: string): number | null {
 export function paymentSpeeds(i: {
   collections: readonly CollectionRow[]
   auctions: readonly AuctionRow[]
+  /**
+   * Months still owed. Counted as the days they have run SO FAR, which is
+   * the whole point: a member sitting on an unpaid month for forty days has
+   * a worse record than one who paid in ten, and leaving the month out
+   * until it is settled flatters them until the day they finally pay.
+   * Tomorrow the same month counts as one more.
+   */
+  openDues?: readonly OpenDueRow[]
+  /** Today, so the running count is measured from somewhere. */
+  today?: string
 }): Map<string, Speed> {
   const auctionOn = new Map<string, string>()
   for (const a of i.auctions) {
@@ -127,6 +146,21 @@ export function paymentSpeeds(i: {
     gathered.set(member, [...(gathered.get(member) ?? []), days])
   }
 
+  // Months still owed. The clock started at the auction and has not stopped.
+  const pendingBy = new Map<string, number>()
+  const today = i.today ?? new Date().toISOString().slice(0, 10)
+  for (const d of i.openDues ?? []) {
+    const key = `${d.member_id}:${d.group_id}:${d.month_number}`
+    // Already cleared: not open, whatever the receivable row still says.
+    if (clearedOn.has(key)) continue
+    const auction = auctionOn.get(`${d.group_id}:${d.month_number}`)
+    if (!auction) continue
+    const days = daysApart(auction, today)
+    if (days == null || days < 0) continue
+    gathered.set(d.member_id, [...(gathered.get(d.member_id) ?? []), days])
+    pendingBy.set(d.member_id, (pendingBy.get(d.member_id) ?? 0) + 1)
+  }
+
   const out = new Map<string, Speed>()
   for (const [member, list] of gathered) {
     if (list.length === 0) { out.set(member, EMPTY); continue }
@@ -137,6 +171,7 @@ export function paymentSpeeds(i: {
       fastest: Math.min(...list),
       slowest: Math.max(...list),
       early: early.get(member) ?? 0,
+      pending: pendingBy.get(member) ?? 0,
     })
   }
   return out
@@ -157,6 +192,7 @@ export function speedDetail(s: Speed | undefined): string | null {
     bits.push(`${s.fastest}–${s.slowest} days`)
   }
   if (s.early > 0) bits.push(`${s.early} paid early`)
+  if (s.pending > 0) bits.push(`${s.pending} still owing`)
   return bits.join(' · ')
 }
 
@@ -175,6 +211,8 @@ export function speedTone(s: Speed | undefined): 'good' | 'fine' | 'slow' | 'non
 
 /** One month of one seat, with its workings shown. */
 export interface SpeedLine {
+  /** True while the month is still owed and the count is still running. */
+  open?: boolean
   /** The collection row carrying the decision, so a toggle knows what to patch. */
   collectionId: string | null
   groupId: string
@@ -199,6 +237,8 @@ export function speedLines(i: {
   memberId: string
   collections: readonly (CollectionRow & { id?: string | null })[]
   auctions: readonly AuctionRow[]
+  openDues?: readonly OpenDueRow[]
+  today?: string
 }): SpeedLine[] {
   const auctionOn = new Map<string, string>()
   for (const a of i.auctions) {
@@ -240,6 +280,52 @@ export function speedLines(i: {
     }
   }
 
+  // Months still owed, counted as the days they have run so far.
+  const today = i.today ?? new Date().toISOString().slice(0, 10)
+  for (const d of i.openDues ?? []) {
+    if (d.member_id !== i.memberId) continue
+    const key = `${d.group_id}:${d.month_number}`
+    if (byMonth.has(key)) continue
+    const auction = auctionOn.get(key) ?? null
+    if (!auction) continue
+    const days = daysApart(auction, today)
+    if (days == null || days < 0) continue
+    byMonth.set(key, {
+      open: true,
+      collectionId: null,
+      groupId: d.group_id,
+      monthNumber: d.month_number,
+      auctionDate: auction,
+      clearedOn: '',
+      days,
+      marked: false,
+      byDates: days,
+    })
+  }
+
   return [...byMonth.values()].sort((a, b) =>
     (b.days ?? -1) - (a.days ?? -1) || b.clearedOn.localeCompare(a.clearedOn))
+}
+
+/**
+ * What one month's row says.
+ *
+ * "Same day" was wrong for a month paid BEFORE its auction. The average
+ * counts it as nothing — being early is not being late — but telling
+ * somebody a payment made three days before the auction happened on the
+ * day is how a figure loses its credibility. The row says what happened.
+ */
+export function lineWords(l: Pick<SpeedLine, 'days' | 'marked' | 'byDates' | 'open'>): string {
+  // Still owed: the count is running, so say so.
+  if (l.open) return l.days === 0 ? 'owed today' : `${l.days}d owing`
+  // A month told what it counts as says that, and nothing else: the dates
+  // are printed beside it anyway.
+  if (l.marked) return l.days === 0 ? 'same day' : `${l.days}d`
+  if (l.days == null) return '—'
+  if (l.byDates != null && l.byDates < 0) {
+    const early = Math.abs(l.byDates)
+    return `${early}d early`
+  }
+  if (l.days === 0) return 'same day'
+  return `${l.days}d`
 }

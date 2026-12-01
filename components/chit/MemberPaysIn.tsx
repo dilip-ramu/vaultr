@@ -18,7 +18,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { CalendarClock, Check, Undo2 } from 'lucide-react'
 import { notify } from '@/components/shared/Toast'
-import { speedWords, speedDetail, speedTone, type Speed, type SpeedLine } from '@/lib/chit/paymentSpeed'
+import { speedWords, speedDetail, speedTone, lineWords, type Speed, type SpeedLine } from '@/lib/chit/paymentSpeed'
 
 export default function MemberPaysIn({
   speed, lines, groupNames,
@@ -82,19 +82,22 @@ export default function MemberPaysIn({
               {groupNames[l.groupId] ?? 'A chit'} · month {l.monthNumber}
             </p>
             <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
-              {l.auctionDate ? `auctioned ${l.auctionDate}` : 'no auction recorded'} · cleared {l.clearedOn}
+              {l.auctionDate ? `auctioned ${l.auctionDate}` : 'no auction recorded'}
+              {l.open ? ' · not paid yet' : ` · cleared ${l.clearedOn}`}
               {l.marked && l.byDates != null && ` · dates say ${l.byDates}`}
             </p>
           </div>
 
-          <p className="text-[13px] font-bold tabular-nums shrink-0 w-16 text-right"
-            style={{ color: l.marked ? 'var(--text-faint)' : 'var(--text)' }}>
-            {l.days == null ? '—' : l.days === 0 ? 'same day' : `${l.days}d`}
+          <p className="text-[13px] font-bold tabular-nums shrink-0 w-20 text-right"
+            style={{ color: l.open ? 'var(--expense)' : l.marked ? 'var(--text-faint)' : 'var(--text)' }}>
+            {lineWords(l)}
           </p>
 
           {/* Counting a month as paid on the day, and taking it back. Both
               are one press: a decision you cannot undo is one nobody makes. */}
-          {l.marked ? (
+          {l.open ? (
+            <span className="shrink-0 w-7" />
+          ) : l.marked ? (
             <button onClick={() => mark(l, null)} disabled={busy === l.collectionId}
               title="Go back to what the dates say"
               className="shrink-0 p-1.5 disabled:opacity-40" style={{ color: 'var(--text-faint)' }}>

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  paymentSpeeds, speedWords, speedDetail, speedTone, daysApart, speedLines,
-  type CollectionRow, type AuctionRow,
+  paymentSpeeds, speedWords, speedDetail, speedTone, daysApart, speedLines, lineWords,
+  type CollectionRow, type AuctionRow, type SpeedLine,
 } from '@/lib/chit/paymentSpeed'
 
 const auctions: AuctionRow[] = [
@@ -113,8 +113,8 @@ describe('paymentSpeeds', () => {
 })
 
 describe('how it reads', () => {
-  const s = (days: number, months = 2, fastest = days, slowest = days, early = 0) =>
-    ({ days, months, fastest, slowest, early })
+  const s = (days: number, months = 2, fastest = days, slowest = days, early = 0, pending = 0) =>
+    ({ days, months, fastest, slowest, early, pending })
 
   it('says the number plainly', () => {
     expect(speedWords(s(32))).toBe('32 days')
@@ -244,5 +244,102 @@ describe('speedLines — the workings behind the average', () => {
     })
     expect(rows[0].days).toBeNull()
     expect(rows[0].auctionDate).toBeNull()
+  })
+})
+
+describe('lineWords — what one month\'s row says', () => {
+  const line = (over: Partial<SpeedLine>): SpeedLine => ({
+    collectionId: 'c', groupId: 'g1', monthNumber: 1,
+    auctionDate: '2026-09-14', clearedOn: '2026-09-11',
+    days: 0, marked: false, byDates: -3, ...over,
+  })
+
+  it('says a payment made before the auction was early, not same day', () => {
+    // "Same day" for money that arrived three days BEFORE the auction is
+    // how a figure loses its credibility.
+    expect(lineWords(line({}))).toBe('3d early')
+  })
+
+  it('says same day when it really was the same day', () => {
+    expect(lineWords(line({ days: 0, byDates: 0 }))).toBe('same day')
+  })
+
+  it('counts the days when there were some', () => {
+    expect(lineWords(line({ days: 17, byDates: 17 }))).toBe('17d')
+  })
+
+  it('says what a marked month counts as, not what the dates said', () => {
+    expect(lineWords(line({ days: 0, marked: true, byDates: 47 }))).toBe('same day')
+    expect(lineWords(line({ days: 5, marked: true, byDates: 47 }))).toBe('5d')
+  })
+
+  it('has nothing to say about a month with no auction', () => {
+    expect(lineWords(line({ days: null, byDates: null }))).toBe('—')
+  })
+})
+
+describe('a month still owed keeps counting', () => {
+  // Month 1 was auctioned on 15 October. Today is 1 December: 47 days and
+  // still unpaid. Leaving it out until it is settled flatters the member
+  // until the day they finally pay.
+  const open = [{ member_id: 'm1', group_id: 'g1', month_number: 1 }]
+
+  it('counts the days it has run so far', () => {
+    const s = paymentSpeeds({
+      auctions, collections: [], openDues: open, today: '2026-12-01',
+    }).get('m1')!
+    expect(s.days).toBe(47)
+    expect(s.pending).toBe(1)
+    expect(s.months).toBe(1)
+  })
+
+  it('counts one more tomorrow', () => {
+    const d = (today: string) => paymentSpeeds({
+      auctions, collections: [], openDues: open, today,
+    }).get('m1')!.days
+    expect(d('2026-12-02')! - d('2026-12-01')!).toBe(1)
+  })
+
+  it('drags the average down beside the months they did pay', () => {
+    const s = paymentSpeeds({
+      auctions,
+      collections: [paid({ member_id: 'm1', month_number: 2 })],   // 17 days
+      openDues: open, today: '2026-12-01',                         // 47 and counting
+    }).get('m1')!
+    expect(s.days).toBe(32)
+  })
+
+  it('ignores a due that was in fact paid', () => {
+    const s = paymentSpeeds({
+      auctions,
+      collections: [paid({ member_id: 'm1', month_number: 1 })],
+      openDues: open, today: '2026-12-01',
+    }).get('m1')!
+    expect(s.pending).toBe(0)
+    expect(s.months).toBe(1)
+  })
+
+  it('ignores a month whose auction has not happened', () => {
+    const s = paymentSpeeds({
+      auctions, collections: [],
+      openDues: [{ member_id: 'm1', group_id: 'g1', month_number: 9 }],
+      today: '2026-12-01',
+    }).get('m1')
+    expect(s).toBeUndefined()
+  })
+
+  it('shows up in the workings as still owing', () => {
+    const rows = speedLines({
+      memberId: 'm1', auctions, collections: [], openDues: open, today: '2026-12-01',
+    })
+    expect(rows[0].open).toBe(true)
+    expect(lineWords(rows[0])).toBe('47d owing')
+  })
+
+  it('says so in the line under the figure', () => {
+    const s = paymentSpeeds({
+      auctions, collections: [], openDues: open, today: '2026-12-01',
+    }).get('m1')
+    expect(speedDetail(s)).toContain('1 still owing')
   })
 })

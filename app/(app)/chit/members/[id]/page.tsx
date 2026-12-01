@@ -75,8 +75,19 @@ export default async function ChitMemberPage({ params }: Props) {
     paid_date: string | null; stats_days: number | null
   }[]
   const speedAuctions = (auctions ?? []) as { group_id: string; month_number: number; auction_date: string | null }[]
-  const speed = paymentSpeeds({ collections: speedCollections, auctions: speedAuctions }).get(id)
-  const lines = speedLines({ memberId: id, collections: speedCollections, auctions: speedAuctions })
+  // Months still owed keep counting: today they stand at so many days, and
+  // tomorrow at one more.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  const openDues = ((dues ?? []) as { member_id: string; group_id: string; month_number: number; status: string }[])
+    .filter(d => d.status !== 'PAID')
+    .map(d => ({ member_id: d.member_id, group_id: d.group_id, month_number: d.month_number }))
+
+  const speed = paymentSpeeds({
+    collections: speedCollections, auctions: speedAuctions, openDues, today,
+  }).get(id)
+  const lines = speedLines({
+    memberId: id, collections: speedCollections, auctions: speedAuctions, openDues, today,
+  })
   const groupNames = Object.fromEntries(
     ((groups ?? []) as { id: string; name: string }[]).map(g => [g.id, g.name]))
 
