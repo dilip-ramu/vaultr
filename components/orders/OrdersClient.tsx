@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Plus, PackageSearch } from 'lucide-react'
+import { Plus, PackageSearch, Scissors } from 'lucide-react'
 import { stageMeta, isOpen, type OrderStage } from '@/lib/orders/stage'
 import type { OrdersSummary } from '@/lib/orders/summary'
 import {
@@ -14,6 +14,7 @@ import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import { notify } from '@/components/shared/Toast'
 import { whenWords, countLate, type DateFlag } from '@/lib/orders/dates'
+import SharedCostModal from './SharedCostModal'
 
 const BADGE: Record<string, { bg: string; fg: string }> = {
   grey:   { bg: '#EEF0F2', fg: '#4B5563' },
@@ -163,8 +164,24 @@ export default function OrdersClient({ rows, summary }: { rows: OrderListRow[]; 
   // The stage shown while a save is in flight, so the row changes the moment
   // you pick rather than when the server gets back to you.
   const [moved, setMoved] = useState<Record<string, string>>({})
+  // One freight bill across three shipments. Tick the orders it covers and
+  // it is entered once and divided, instead of three invented numbers that
+  // do not quite add up to the bill.
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [splitting, setSplitting] = useState(false)
+
+  function togglePick(id: string) {
+    setPicked(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
 
   const filters: Filters = { search, stages, show }
+  const pickedOrders = useMemo(
+    () => rows.filter(r => picked.has(r.id)).map(r => ({ id: r.id, number: r.number })),
+    [rows, picked])
   const withStage = useMemo(
     () => rows.map(r => (moved[r.id] ? { ...r, stage: moved[r.id] as OrderStage } : r)),
     [rows, moved])
@@ -336,8 +353,14 @@ export default function OrdersClient({ rows, summary }: { rows: OrderListRow[]; 
                     <div className="mt-1"><Flags flags={o.flags} /></div>
                     {/* The picker is inside a Link on the phone card, so its
                         own clicks must not navigate away. */}
-                    <div className="mt-1.5" onClick={e => { e.preventDefault(); e.stopPropagation() }}>
+                    <div className="mt-1.5 flex items-center gap-3" onClick={e => { e.preventDefault(); e.stopPropagation() }}>
                       <StagePicker o={o} busy={saving === o.id} onMove={moveStage} />
+                      {/* Ticking is the one thing on this card that is not
+                          "open the order", so it says what it is for. */}
+                      <label className="inline-flex items-center gap-1.5 text-[11.5px]" style={{ color: 'var(--text-faint)' }}>
+                        <input type="checkbox" checked={picked.has(o.id)} onChange={() => togglePick(o.id)} />
+                        share a cost
+                      </label>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -352,6 +375,7 @@ export default function OrdersClient({ rows, summary }: { rows: OrderListRow[]; 
           <div className="hidden md:block rounded-2xl border overflow-hidden" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
             <table className="w-full text-sm">
               <thead><tr style={{ background: 'var(--surface-2)' }}>
+                <th className="px-3 py-2 w-8" title="Tick orders to put one cost across them" />
                 {([
                   ['Order', 'number'], ['Customer', 'customer'], ['Their PO', 'po'],
                   ['Dates', 'date'], ['Status', 'stage'], ['Value', 'value'], ['Profit', 'profit'],
@@ -375,6 +399,11 @@ export default function OrdersClient({ rows, summary }: { rows: OrderListRow[]; 
               <tbody>
                 {list.map(o => (
                   <tr key={o.id} className="hover:bg-[var(--surface-2)]" style={{ borderTop: '1px solid var(--border)' }}>
+                    {/* Tick two or more to split one bill across them. */}
+                    <td className="px-3 py-2.5">
+                      <input type="checkbox" checked={picked.has(o.id)} onChange={() => togglePick(o.id)}
+                        title="Include in a shared cost" />
+                    </td>
                     <td className="px-4 py-2.5 font-semibold" style={{ color: 'var(--text)' }}>
                       <Link href={`/orders/${o.id}`} className="inline-flex items-center gap-2">
                         {o.number}<Badge stage={o.stage} />
@@ -397,6 +426,42 @@ export default function OrdersClient({ rows, summary }: { rows: OrderListRow[]; 
             ~ means the profit still has estimates in it — a bill or the bank rate has not arrived yet.
           </p>
         </>
+      )}
+
+      {splitting && pickedOrders.length > 0 && (
+        <SharedCostModal
+          orders={pickedOrders}
+          onClose={() => setSplitting(false)}
+          onSaved={() => { setSplitting(false); setPicked(new Set()); router.refresh() }}
+        />
+      )}
+
+      {pickedOrders.length > 0 && !splitting && (
+        <div className="fixed left-0 right-0 bottom-0 z-40 px-4 pb-4 pointer-events-none">
+          <div className="mx-auto max-w-3xl rounded-2xl shadow-2xl px-4 py-3 flex items-center justify-between gap-3 pointer-events-auto"
+            style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+            <div className="min-w-0">
+              <p className="text-[13px] font-bold" style={{ color: 'var(--text)' }}>
+                {pickedOrders.length} order{pickedOrders.length === 1 ? '' : 's'} ticked
+              </p>
+              <p className="text-[11.5px] truncate" style={{ color: 'var(--text-muted)' }}>
+                {pickedOrders.map(o => o.number).join(', ')} — one bill, divided equally
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button onClick={() => setPicked(new Set())}
+                className="px-3 py-2 rounded-xl text-[12.5px] font-bold"
+                style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
+                Clear
+              </button>
+              <button onClick={() => setSplitting(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-[12.5px] font-bold"
+                style={{ background: 'var(--brand)' }}>
+                <Scissors className="w-3.5 h-3.5" /> Split a cost
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
