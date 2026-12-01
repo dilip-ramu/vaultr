@@ -7,6 +7,9 @@ import { inr } from '@/lib/assets/valuation'
 import { monthlyInstallment, numberOfMonths } from '@/lib/chit/auction'
 import type { ChitGroup } from '@/lib/chit/types'
 import { groupLedger, type CreditMoveRow, type AuctionRow as AuctionLike, type CollectionRow as CollectionLike } from '@/lib/chit/groupLedger'
+import { standings, bookTotals, type MemberRow } from '@/lib/chit/leaderboards'
+import ChitGroupList from '@/components/chit/ChitGroupList'
+import ChitBoards from '@/components/chit/ChitBoards'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Chit funds — Vaultr' }
@@ -31,6 +34,7 @@ export default async function ChitDashboard() {
     { data: todayCollections },
     { data: allAuctions },
     { data: creditMoves },
+    { data: memberRows },
   ] = await Promise.all([
     supabase.from('chit_groups').select('*').eq('user_id', uid),
     supabase.from('chit_members').select('id', { count: 'exact', head: true }).eq('user_id', uid),
@@ -40,9 +44,13 @@ export default async function ChitDashboard() {
     supabase.from('chit_collections').select('amount').eq('user_id', uid).eq('paid_date', today),
     // Which months have actually RUN. A month only becomes owed once its auction
     // is conducted — so outstanding is measured against these, not the full plan.
-    supabase.from('chit_auctions').select('group_id, month_number, dividend_per_member, auction_date').eq('user_id', uid),
+    supabase.from('chit_auctions').select('group_id, month_number, dividend_per_member, auction_date, winner_member_id').eq('user_id', uid),
     supabase.from('chit_credit_moves')
       .select('member_id, from_group_id, to_group_id, to_month, amount').eq('user_id', uid),
+    // The roster, for the rankings: who holds what, who brought whom in,
+    // and since when.
+    supabase.from('chit_members')
+      .select('id, name, member_code, referred_by_member_id, created_at').eq('user_id', uid),
   ])
 
   const groupList = (groups ?? []) as ChitGroup[]
@@ -83,6 +91,30 @@ export default async function ChitDashboard() {
   const memberCountByGroup: Record<string, number> = {}
   for (const [gid, ids] of Object.entries(membersByGroup)) memberCountByGroup[gid] = ids.length
 
+  // ── Who matters ───────────────────────────────────────────────────────────
+  //
+  // Counted over the groups that are RUNNING: a member whose only chit was
+  // cancelled has nothing riding on you, and ranking them above somebody
+  // with two live seats would be the wrong call to make.
+  const people = standings({
+    members: (memberRows ?? []) as MemberRow[],
+    seats: (gm ?? []) as { group_id: string; member_id: string }[],
+    groups: groupList.map(g => ({ id: g.id, chit_value: g.chit_value, members: g.members, status: g.status })),
+    payments: (allCollections ?? []) as { member_id: string; amount: number }[],
+    wins: (allAuctions ?? []) as { group_id: string; winner_member_id?: string | null }[],
+    activeOnly: true,
+  })
+  const totals = bookTotals(people)
+
+  const groupRows = groupList.map(g => ({
+    id: g.id,
+    name: g.name,
+    chit_value: g.chit_value,
+    members: g.members,
+    seated: memberCountByGroup[g.id] ?? 0,
+    status: g.status,
+  }))
+
   const card = { border: '1px solid var(--border)', background: 'var(--surface)' }
 
   return (
@@ -105,7 +137,9 @@ export default async function ChitDashboard() {
             <Layers className="w-5 h-5" style={{ color: 'var(--brand)' }} />
             <div>
               <p className="text-sm font-extrabold" style={{ color: 'var(--text)' }}>Groups</p>
-              <p className="text-xs" style={{ color: 'var(--text-faint)' }}>{groupList.length} total</p>
+              <p className="text-xs" style={{ color: 'var(--text-faint)' }}>
+                {active} running{completed ? ` · ${completed} finished` : ''}
+              </p>
             </div>
           </div>
           <ChevronRight className="w-4 h-4" style={{ color: 'var(--text-faint)' }} />
@@ -122,21 +156,21 @@ export default async function ChitDashboard() {
         </Link>
       </div>
 
-      {groupList.length > 0 && (
-        <div>
-          <p className="text-[11px] font-extrabold tracking-wide mb-2" style={{ color: 'var(--text-muted)' }}>YOUR GROUPS</p>
-          <div className="rounded-2xl overflow-hidden" style={card}>
-            {groupList.map((g, i) => (
-              <Link key={g.id} href={`/chit/groups/${g.id}`} className="flex items-center justify-between px-4 py-3"
-                style={{ borderTop: i > 0 ? '1px solid var(--border)' : undefined }}>
-                <div>
-                  <p className="text-sm font-bold" style={{ color: 'var(--text)' }}>{g.name}</p>
-                  <p className="text-xs" style={{ color: 'var(--text-faint)' }}>{inr(g.chit_value)} · {memberCountByGroup[g.id] ?? 0}/{g.members} members</p>
-                </div>
-                <ChevronRight className="w-4 h-4" style={{ color: 'var(--text-faint)' }} />
-              </Link>
-            ))}
+      {groupList.length > 0 && <ChitGroupList rows={groupRows} />}
+
+      {/* Who matters. Collections today say how the month is going; these
+          say who to ring before the next group opens. */}
+      {people.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between gap-3 flex-wrap">
+            <p className="text-[11px] font-extrabold tracking-wide" style={{ color: 'var(--text-muted)' }}>WHO MATTERS</p>
+            <p className="text-[11.5px]" style={{ color: 'var(--text-faint)' }}>
+              {totals.members} members holding {totals.seats} seat{totals.seats === 1 ? '' : 's'} ·{' '}
+              {inr(totals.committed)} committed · {inr(totals.paid)} paid in ·{' '}
+              {totals.referredIn} {totals.referredIn === 1 ? 'member has' : 'members have'} brought somebody in
+            </p>
           </div>
+          <ChitBoards rows={people} today={today} />
         </div>
       )}
 
