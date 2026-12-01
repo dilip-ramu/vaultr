@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ChevronLeft, Pencil, Plus, Trash2, Link2, Unlink, AlertTriangle } from 'lucide-react'
+import { ChevronLeft, Pencil, Plus, Trash2, Link2, Unlink, AlertTriangle, Scissors } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { notify } from '@/components/shared/Toast'
 import { confirmDialog } from '@/components/shared/ConfirmDialog'
@@ -18,6 +18,7 @@ import type { OrderFacts, StepKey } from '@/lib/orders/flow'
 import { goodsValue } from '@/lib/orders/invoiceAllocation'
 import type { SummaryInput } from '@/lib/orders/summaryDoc'
 import OrderStepRail from './OrderStepRail'
+import SharedCostModal from './SharedCostModal'
 import { billPosition, billTone, billDraftFromOrder } from '@/lib/orders/supplierBill'
 import OrderFilesPanel, { type OrderFileRow } from './OrderFilesPanel'
 import SupplierPackButton from './SupplierPackButton'
@@ -100,6 +101,8 @@ interface Props {
   billedTotal: number
   /** Every invoice this customer still owes on, this order's and others'. */
   settleableInvoices: SettleableInvoice[]
+  /** Other open orders, for a bill that covers more than this one. */
+  otherOpenOrders: { id: string; number: string; customerName: string | null }[]
   invoicedTotal: number
   /** Pieces on the order — the denominator for the per-piece figures. */
   pieces: number
@@ -140,6 +143,7 @@ export default function OrderSheet(p: Props) {
   const isExport = order.currency !== 'INR'
 
   const [stage, setStage] = useState(order.stage)
+  const [splitting, setSplitting] = useState(false)
   const [realisedRate, setRealisedRate] = useState(order.realised_rate == null ? '' : String(order.realised_rate))
   const [cutoffDate, setCutoffDate] = useState(order.cutoff_date ?? '')
   const [etd, setEtd] = useState(order.etd ?? '')
@@ -720,6 +724,15 @@ export default function OrderSheet(p: Props) {
         </div>
       )}
 
+      {splitting && (
+        <SharedCostModal
+          orders={[{ id: order.id, number: order.number, customerName: order.customer_name }]}
+          choices={p.otherOpenOrders}
+          onClose={() => setSplitting(false)}
+          onSaved={() => { setSplitting(false); router.refresh() }}
+        />
+      )}
+
       <div id="order-money" />
       <OrderPayments
         settleableInvoices={p.settleableInvoices}
@@ -754,7 +767,18 @@ export default function OrderSheet(p: Props) {
               Freight, clearing, inspection, bank charges, commission, a discount given. Flat rupees, or a percentage of one of three things.
             </p>
           </div>
-          {!locked && <button onClick={addCost} disabled={busy} className="shrink-0 flex items-center gap-1.5 text-[12px] font-bold" style={{ color: 'var(--brand)' }}><Plus className="w-3.5 h-3.5" /> Add</button>}
+          {!locked && (
+            <div className="shrink-0 flex items-center gap-3">
+              {/* A bill that covers this order and others — freight for
+                  three shipments, a month of clearing. Entered once and
+                  divided, rather than three invented numbers. */}
+              <button onClick={() => setSplitting(true)} disabled={busy}
+                className="flex items-center gap-1.5 text-[12px] font-bold" style={{ color: 'var(--brand)' }}>
+                <Scissors className="w-3.5 h-3.5" /> Split a bill
+              </button>
+              <button onClick={addCost} disabled={busy} className="flex items-center gap-1.5 text-[12px] font-bold" style={{ color: 'var(--brand)' }}><Plus className="w-3.5 h-3.5" /> Add</button>
+            </div>
+          )}
         </div>
 
         {costs.length === 0 ? (

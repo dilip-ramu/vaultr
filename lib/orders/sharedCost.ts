@@ -15,6 +15,8 @@
 export interface CostOrder {
   id: string
   number: string
+  /** Shown when picking between orders, since a number alone is not a memory. */
+  customerName?: string | null
 }
 
 export interface CostShare {

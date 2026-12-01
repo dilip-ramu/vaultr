@@ -288,6 +288,21 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       : null,
   }))
 
+  // Other open orders, for a bill that covers more than this one — a
+  // freight invoice for three shipments, a month of clearing. Not limited to
+  // this customer: a forwarder does not bill by customer.
+  const { data: openOrders } = await supabase.from('orders')
+    .select('id, number, customer_name, stage')
+    .eq('user_id', uid).neq('id', id)
+    .not('stage', 'in', '("closed","cancelled")')
+    .order('order_date', { ascending: false })
+    .limit(40)
+  const otherOpenOrders = ((openOrders ?? []) as Record<string, unknown>[]).map(o => ({
+    id: String(o.id),
+    number: String(o.number ?? ''),
+    customerName: (o.customer_name as string | null) ?? null,
+  }))
+
   // Today from the server, so the sheet and the list agree on what is late.
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 
@@ -313,6 +328,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       billedTotal={billedTotal}
       invoicedTotal={invoicedTotal}
       settleableInvoices={settleableInvoices}
+      otherOpenOrders={otherOpenOrders}
       pieces={packCheck.orderedTotal}
       brand={{
         partyLines: [],

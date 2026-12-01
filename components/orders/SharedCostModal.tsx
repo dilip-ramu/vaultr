@@ -23,9 +23,17 @@ const iStyle = { background: 'var(--surface-2)', borderColor: 'var(--border)', c
 const iCls = 'w-full px-3 py-2 rounded-lg border text-sm mt-1'
 
 export default function SharedCostModal({
-  orders, onClose, onSaved,
+  orders, choices, onClose, onSaved,
 }: {
+  /** The orders ticked to begin with. */
   orders: CostOrder[]
+  /**
+   * More orders this bill could cover, offered with tick boxes. Passed from
+   * inside an order, where you start with the one you are looking at and
+   * add whichever others the bill covered. Left out on the orders list,
+   * where the ticking already happened there.
+   */
+  choices?: CostOrder[]
   onClose: () => void
   onSaved: () => void
 }) {
@@ -38,6 +46,9 @@ export default function SharedCostModal({
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
+  // Which of the offered orders this bill covers. Starts as the ones handed
+  // in, which from inside an order is that order.
+  const [ticked, setTicked] = useState<Set<string>>(() => new Set(orders.map(o => o.id)))
 
   useEffect(() => {
     let alive = true
@@ -52,9 +63,24 @@ export default function SharedCostModal({
     return () => { alive = false }
   }, [])
 
-  const draft = { name, amount: parseFloat(amount) || 0, date, orders, accountId: accountId || null }
+  // Everything offered, with no duplicates, in a stable order: the ones
+  // handed in first, then the rest.
+  const offered: CostOrder[] = [
+    ...orders,
+    ...(choices ?? []).filter(c => !orders.some(o => o.id === c.id)),
+  ]
+  const chosen = offered.filter(o => ticked.has(o.id))
+  function toggle(id: string) {
+    setTicked(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
+
+  const draft = { name, amount: parseFloat(amount) || 0, date, orders: chosen, accountId: accountId || null }
   const problem = sharedCostProblem(draft)
-  const shares = splitEqually(draft.amount, orders)
+  const shares = splitEqually(draft.amount, chosen)
 
   async function save() {
     if (problem) { notify(problem, 'info'); return }
@@ -63,7 +89,7 @@ export default function SharedCostModal({
       const res = await fetch('/api/orders/shared-costs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          orderIds: orders.map(o => o.id),
+          orderIds: chosen.map(o => o.id),
           name: name.trim(), amount: draft.amount, date, sign: Number(sign),
           accountId: accountId || null,
           reference: reference.trim() || null,
@@ -86,10 +112,12 @@ export default function SharedCostModal({
 
         <div className="px-5 py-4 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
           <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
-            One cost, {orders.length} order{orders.length === 1 ? '' : 's'}
+            One cost, {chosen.length} order{chosen.length === 1 ? '' : 's'}
           </h2>
           <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Divided equally and written on each one: {orders.map(o => o.number).join(', ')}
+            {chosen.length > 0
+              ? `Divided equally and written on each one: ${chosen.map(o => o.number).join(', ')}`
+              : 'Tick the orders this bill covers.'}
           </p>
         </div>
 
@@ -126,6 +154,29 @@ export default function SharedCostModal({
                 placeholder="Bill number" className={iCls} style={iStyle} />
             </label>
           </div>
+
+          {/* WHICH ORDERS IT COVERS.
+              Offered when the modal was opened from inside one order: you
+              start with that order and add whichever others the bill
+              covered. On the orders list the ticking already happened. */}
+          {(choices ?? []).length > 0 && (
+            <div className="rounded-xl p-3 space-y-1.5" style={{ background: 'var(--surface-2)' }}>
+              <p className="text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                Orders this bill covers
+              </p>
+              <div className="max-h-44 overflow-y-auto space-y-1.5">
+                {offered.map(o => (
+                  <label key={o.id} className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={ticked.has(o.id)} onChange={() => toggle(o.id)} />
+                    <span className="text-[12.5px] truncate" style={{ color: 'var(--text)' }}>
+                      {o.number}
+                      {o.customerName && <span style={{ color: 'var(--text-faint)' }}> · {o.customerName}</span>}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* The split, before it happens. A division that does not add up
               is the whole reason this screen exists. */}
