@@ -27,7 +27,7 @@ import DeleteOrderButton from './DeleteOrderButton'
 // ── Shapes the page hands down ──────────────────────────────────────────────
 
 export interface OrderRow {
-  id: string; number: string; customer_name: string
+  id: string; number: string; customer_name: string; customer_id?: string | null
   customer_po_no: string | null; customer_po_date: string | null
   order_date: string; stage: string
   currency: string; booked_rate: number; realised_rate: number | null
@@ -697,6 +697,9 @@ export default function OrderSheet(p: Props) {
 
       <div id="order-money" />
       <OrderPayments
+        acrossOrdersHref={openInvoices.count > 0
+          ? `/customers/invoices/list${order.customer_id ? `?customer=${order.customer_id}` : ''}`
+          : null}
         openInvoices={openInvoices}
         openBills={openBills}
         orderId={order.id}

@@ -61,6 +61,15 @@ interface Props {
   openInvoices: OpenPaperSummary
   /** Supplier bills on this order still to be paid. */
   openBills: OpenPaperSummary
+  /**
+   * Where to go when one payment covers invoices on OTHER orders too.
+   *
+   * That receipt does not belong to this order — it belongs to the
+   * invoices — so it is recorded on the invoices list, where they can all
+   * be ticked together and one bank entry posted for the lot. Null when
+   * this order has nothing open.
+   */
+  acrossOrdersHref?: string | null
 }
 
 export interface OpenPaperSummary {
@@ -327,6 +336,19 @@ export default function OrderPayments(p: Props) {
           emptyHint="Nothing billed yet — attach a supplier bill below and this fills in."
         />
       </div>
+
+      {/* The case the two buttons above cannot handle: one payment covering
+          invoices from several orders. It is recorded where the invoices
+          are, not here, because it is not this order's payment alone. */}
+      {p.acrossOrdersHref && !p.locked && (
+        <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
+          Paid together with other orders?{' '}
+          <Link href={p.acrossOrdersHref} className="font-bold" style={{ color: 'var(--brand)' }}>
+            Record one receipt across invoices
+          </Link>{' '}
+          — tick every invoice it covers and one bank entry is posted for the lot.
+        </p>
+      )}
 
       {adding && !p.locked && (
         <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
