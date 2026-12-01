@@ -52,6 +52,16 @@ export interface CustInvRow {
    *  on an invoice that covers two POs. */
   share?: number
 }
+export interface SettleableInvoice {
+  id: string
+  invoice_number: string
+  invoice_date: string
+  currency: string
+  outstanding: number
+  onThisOrder: boolean
+  /** The other order it belongs to, when it is not this one. */
+  orderNumber: string | null
+}
 export interface BillRow { id: string; invoice_number: string | null; invoice_date: string; amount: number; currency: string; is_paid: boolean }
 
 interface Props {
@@ -85,6 +95,8 @@ interface Props {
   suppliers: { id: string; name: string }[]
   customers: { id: string; name: string }[]
   billedTotal: number
+  /** Every invoice this customer still owes on, this order's and others'. */
+  settleableInvoices: SettleableInvoice[]
   invoicedTotal: number
   /** Pieces on the order — the denominator for the per-piece figures. */
   pieces: number
@@ -697,6 +709,7 @@ export default function OrderSheet(p: Props) {
 
       <div id="order-money" />
       <OrderPayments
+        settleableInvoices={p.settleableInvoices}
         acrossOrdersHref={openInvoices.count > 0
           ? `/customers/invoices/list${order.customer_id ? `?customer=${order.customer_id}` : ''}`
           : null}

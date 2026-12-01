@@ -20,14 +20,24 @@ export interface SettleOutcome {
   words: string
 }
 
-/** The customer invoices on this order with money still on them. */
-async function openInvoices(sb: SupabaseClient, uid: string, orderId: string): Promise<{
+/**
+ * The customer invoices this payment is being put against.
+ *
+ * By default, the ones on this order. Given a list of ids it uses those
+ * instead, wherever they sit — one remittance usually pays whatever was
+ * outstanding, not whatever happens to belong to the order you had open.
+ */
+async function openInvoices(
+  sb: SupabaseClient, uid: string, orderId: string, only?: readonly string[],
+): Promise<{
   papers: OpenPaper[]
   rows: Map<string, Record<string, unknown>>
 }> {
-  const { data } = await sb.from('recoverable_invoices')
+  let q = sb.from('recoverable_invoices')
     .select('id, invoice_number, invoice_date, total, balance_due, paid_amount, status')
-    .eq('user_id', uid).eq('order_id', orderId)
+    .eq('user_id', uid)
+  q = only && only.length > 0 ? q.in('id', only as string[]) : q.eq('order_id', orderId)
+  const { data } = await q
   const rows = new Map<string, Record<string, unknown>>()
   const papers: OpenPaper[] = []
   for (const r of (data ?? []) as Record<string, unknown>[]) {
@@ -84,11 +94,13 @@ export async function settleForPayment(i: {
   amount: number
   date: string
   reference?: string | null
+  /** Exactly these invoices, when the screen said which. */
+  invoiceIds?: readonly string[] | null
 }): Promise<SettleOutcome> {
   const { sb, uid, orderId, side, amount } = i
 
   const { papers, rows } = side === 'customer'
-    ? await openInvoices(sb, uid, orderId)
+    ? await openInvoices(sb, uid, orderId, i.invoiceIds ?? undefined)
     : await openBills(sb, uid, orderId)
 
   const plan = planSettlement(papers, amount)

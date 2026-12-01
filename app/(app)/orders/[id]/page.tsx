@@ -246,11 +246,44 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       invoice_number: String(row.invoice_number ?? ''),
       invoice_date: String(row.invoice_date ?? ''),
       total: Number(row.total) || 0,
+      balance_due: row.balance_due == null ? null : Number(row.balance_due),
       currency: String(row.currency ?? 'INR'),
       status: String(row.status ?? ''),
       share: invoicedForOrder([m], id),
     }
   })
+
+  // Every other invoice this customer still owes on, so one payment can
+  // close several orders at once. A remittance rarely respects the boundary
+  // between one order and the next.
+  const { data: theirOpen } = await supabase.from('recoverable_invoices')
+    .select('id, invoice_number, invoice_date, total, balance_due, currency, status, order_id')
+    .eq('user_id', uid).eq('customer_id', order.customer_id ?? NO_ID)
+    .not('status', 'in', '("paid","cancelled","draft")')
+    .order('invoice_date', { ascending: true })
+
+  // Which order each of those belongs to, by number, so the list reads
+  // 'ORD-26-0007' rather than a uuid.
+  const otherOrderIds = [...new Set(((theirOpen ?? []) as Record<string, unknown>[])
+    .map(i => (i.order_id as string | null) ?? null)
+    .filter((v): v is string => !!v && v !== id))]
+  const { data: otherOrders } = otherOrderIds.length
+    ? await supabase.from('orders').select('id, number').eq('user_id', uid).in('id', otherOrderIds)
+    : { data: [] as { id: string; number: string }[] }
+  const orderNumberById = new Map(((otherOrders ?? []) as { id: string; number: string }[])
+    .map(o => [o.id, o.number]))
+
+  const settleableInvoices = ((theirOpen ?? []) as Record<string, unknown>[]).map(i => ({
+    id: String(i.id),
+    invoice_number: String(i.invoice_number ?? ''),
+    invoice_date: String(i.invoice_date ?? '').slice(0, 10),
+    currency: String(i.currency ?? 'INR'),
+    outstanding: Number(i.balance_due ?? i.total) || 0,
+    onThisOrder: String(i.order_id ?? '') === id,
+    orderNumber: (i.order_id as string | null) && String(i.order_id) !== id
+      ? orderNumberById.get(String(i.order_id)) ?? null
+      : null,
+  }))
 
   // Today from the server, so the sheet and the list agree on what is late.
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
@@ -276,6 +309,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       customers={(customers ?? []) as { id: string; name: string }[]}
       billedTotal={billedTotal}
       invoicedTotal={invoicedTotal}
+      settleableInvoices={settleableInvoices}
       pieces={packCheck.orderedTotal}
       brand={{
         partyLines: [],

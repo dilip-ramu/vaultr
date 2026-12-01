@@ -70,6 +70,23 @@ interface Props {
    * this order has nothing open.
    */
   acrossOrdersHref?: string | null
+  /**
+   * Every invoice this customer still owes on — this order's and the other
+   * orders'. A remittance rarely respects the boundary between one order
+   * and the next, so the payment form lets you tick whichever ones it
+   * actually covers.
+   */
+  settleableInvoices?: SettleableInvoice[]
+}
+
+export interface SettleableInvoice {
+  id: string
+  invoice_number: string
+  invoice_date: string
+  currency: string
+  outstanding: number
+  onThisOrder: boolean
+  orderNumber: string | null
 }
 
 export interface OpenPaperSummary {
@@ -156,6 +173,9 @@ export default function OrderPayments(p: Props) {
   // a receipt that leaves its invoice open is the thing people forget, and
   // it is the reason the same money gets chased twice.
   const [settle, setSettle] = useState(true)
+  // Which invoices this payment closes. Starts as the ones on this order,
+  // and anything else the customer owes can be added.
+  const [tickedInvoices, setTickedInvoices] = useState<Set<string> | null>(null)
 
   // A foreign-currency receipt: what came in, what the bank took, and what
   // the customer actually settled. The rate is worked out, never typed.
@@ -167,12 +187,36 @@ export default function OrderPayments(p: Props) {
   const [adjSign, setAdjSign] = useState<AdjustmentSign>('deduct')
   const [adjReason, setAdjReason] = useState('')
 
+  const settleable = p.settleableInvoices ?? []
+  const mine = settleable.filter(i => i.onThisOrder)
+  const theirs = settleable.filter(i => !i.onThisOrder)
+  // Untouched, the tick marks are this order's invoices. Once you touch
+  // one, your choice stands.
+  const ticked = tickedInvoices ?? new Set(mine.map(i => i.id))
+  function toggleInvoice(id: string) {
+    const next = new Set(ticked)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    setTickedInvoices(next)
+  }
+  const tickedRows = settleable.filter(i => ticked.has(i.id))
+  const tickedTotal = Math.round(tickedRows.reduce((t, i) => t + i.outstanding, 0) * 100) / 100
+  const tickedCurrency = tickedRows[0]?.currency ?? p.currency
+  const inInvoiceCurrency = (v: number) => tickedCurrency === 'INR'
+    ? money(v)
+    : `${tickedCurrency} ${v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  // On an export receipt the rate divides by what the TICKED invoices owe,
+  // not by a number typed again beside them: the denominator and the thing
+  // being settled cannot be allowed to disagree.
+  const invoiceFxDefault = tickedRows.length > 0 && tickedCurrency !== 'INR'
+    ? tickedTotal
+    : p.invoiceFxOutstanding
+
   const isExport = p.currency !== 'INR'
   const fxMode = isExport && party === 'customer'
   const receipt = computeReceipt({
     remittanceInr: n(remittance),
     bankCharges: n(bankCharges),
-    invoiceFx: n(invoiceFx) || p.invoiceFxOutstanding,
+    invoiceFx: n(invoiceFx) || invoiceFxDefault,
     adjustment: n(adjAmount) ? { amount: n(adjAmount), currency: adjCurrency, sign: adjSign } : null,
   })
 
@@ -191,6 +235,7 @@ export default function OrderPayments(p: Props) {
   // The paper behind whichever side the form is on.
   const openPaper = party === 'customer' ? p.openInvoices : p.openBills
   const paperWord = party === 'customer' ? 'invoice' : 'bill'
+
 
   /** Open the form already filled in to clear one side outright. */
   function settleInFull(side: PaymentParty) {
@@ -225,7 +270,11 @@ export default function OrderPayments(p: Props) {
           ...input,
           supplierId: party === 'supplier' ? (supplierId || null) : null,
           customerId: party === 'customer' ? (customerId || null) : null,
-          settle: settle && openPaper.count > 0,
+          settle: settle && (party === 'customer' ? tickedRows.length > 0 : openPaper.count > 0),
+          // Exactly these, when the customer side has a list to tick. The
+          // payment can close invoices on other orders, which is what a
+          // single remittance usually does.
+          settleInvoiceIds: party === 'customer' ? tickedRows.map(i => i.id) : null,
           ...(fxMode && n(remittance) > 0 ? {
             fx: {
               remittanceInr: n(remittance), bankCharges: n(bankCharges),
@@ -421,10 +470,10 @@ export default function OrderPayments(p: Props) {
                 </label>
                 <label className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>Invoice value ({p.currency})
                   <input value={invoiceFx} onChange={e => setInvoiceFx(e.target.value)} inputMode="decimal"
-                    placeholder={p.invoiceFxOutstanding ? String(p.invoiceFxOutstanding) : '48000'} className={iCls} style={iStyle} />
-                  {!invoiceFx && p.invoiceFxOutstanding > 0 && (
+                    placeholder={invoiceFxDefault ? String(invoiceFxDefault) : '48000'} className={iCls} style={iStyle} />
+                  {!invoiceFx && invoiceFxDefault > 0 && (
                     <span className="block mt-1 text-[10px] font-normal" style={{ color: 'var(--text-faint)' }}>
-                      Left blank, the outstanding {p.currency} {p.invoiceFxOutstanding} is used.
+                      Left blank, the ticked invoices' {p.currency} {invoiceFxDefault} is used.
                     </span>
                   )}
                 </label>
@@ -472,7 +521,12 @@ export default function OrderPayments(p: Props) {
                   </>
                 ) : (
                   <div className="text-[12px]" style={{ color: 'var(--text-faint)' }}>
-                    {receipt.problem ?? 'Fill in the rupees received and the invoice value, and the rate works itself out.'}
+                    {/* Before anything is typed there is no problem yet, only
+                        an empty form. Saying "nothing received after charges"
+                        to someone who has not typed a figure reads as a fault. */}
+                    {n(remittance) > 0
+                      ? (receipt.problem ?? 'Fill in the rupees received and the invoice value, and the rate works itself out.')
+                      : 'Put in the rupees the bank credited and the charges, and the rate works itself out.'}
                   </div>
                 )}
                 {achieved && (
@@ -489,11 +543,75 @@ export default function OrderPayments(p: Props) {
           {/* The bookwork that used to be left undone. A receipt posted the
               bank entry and the invoice behind it stayed open, so the same
               money got chased twice. Oldest first, as far as the money goes. */}
-          {openPaper.count > 0 && (
+          {/* WHICH INVOICES THIS CLOSES.
+              One remittance usually pays whatever was outstanding, not
+              whatever happens to sit on the order you opened. So this
+              order's invoices are ticked to start with and the customer's
+              other open invoices are right underneath, ready to be added. */}
+          {party === 'customer' && settleable.length > 0 && (
+            <div className="mt-3 rounded-xl p-3" style={{ background: 'var(--surface-2)' }}>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={settle} onChange={e => setSettle(e.target.checked)} />
+                <span className="text-[12.5px] font-bold" style={{ color: 'var(--text)' }}>
+                  Mark these invoices paid with this payment
+                </span>
+              </label>
+
+              {settle && (
+                <div className="mt-2 space-y-1.5">
+                  {mine.map(i => (
+                    <label key={i.id} className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={ticked.has(i.id)} onChange={() => toggleInvoice(i.id)} />
+                      <span className="flex-1 min-w-0 text-[12.5px] truncate" style={{ color: 'var(--text)' }}>
+                        {i.invoice_number} <span style={{ color: 'var(--text-faint)' }}>· this order</span>
+                      </span>
+                      <span className="tabular-nums text-[12.5px]" style={{ color: 'var(--text)' }}>
+                        {i.currency === 'INR' ? money(i.outstanding) : `${i.currency} ${i.outstanding.toLocaleString('en-IN')}`}
+                      </span>
+                    </label>
+                  ))}
+
+                  {theirs.length > 0 && (
+                    <>
+                      <p className="text-[10.5px] font-bold uppercase tracking-wide pt-1.5"
+                        style={{ color: 'var(--text-faint)', borderTop: '1px solid var(--border)' }}>
+                        Also open for {p.customerName}
+                      </p>
+                      {theirs.map(i => (
+                        <label key={i.id} className="flex items-center gap-2 cursor-pointer">
+                          <input type="checkbox" checked={ticked.has(i.id)} onChange={() => toggleInvoice(i.id)} />
+                          <span className="flex-1 min-w-0 text-[12.5px] truncate" style={{ color: 'var(--text)' }}>
+                            {i.invoice_number}
+                            <span style={{ color: 'var(--text-faint)' }}> · {i.orderNumber ?? 'no order'}</span>
+                          </span>
+                          <span className="tabular-nums text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
+                            {i.currency === 'INR' ? money(i.outstanding) : `${i.currency} ${i.outstanding.toLocaleString('en-IN')}`}
+                          </span>
+                        </label>
+                      ))}
+                    </>
+                  )}
+
+                  <div className="flex justify-between pt-1.5 text-[12.5px] font-bold"
+                    style={{ borderTop: '1px solid var(--border)', color: 'var(--text)' }}>
+                    <span>{tickedRows.length} ticked</span>
+                    <span className="tabular-nums">{inInvoiceCurrency(tickedTotal)}</span>
+                  </div>
+                  <p className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                    Oldest first, as far as this payment goes. One bank entry, not one per invoice.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* The supplier side has no list to tick: a bill is paid or it is
+              not, and they are all on this order. */}
+          {party === 'supplier' && openPaper.count > 0 && (
             <label className="flex items-start gap-2 mt-3 cursor-pointer">
               <input type="checkbox" checked={settle} onChange={e => setSettle(e.target.checked)} className="mt-0.5" />
               <span className="text-[12.5px]" style={{ color: 'var(--text)' }}>
-                Also mark the {openPaper.count === 1 ? `${paperWord}` : `${openPaper.count} ${paperWord}s`} on this order as paid
+                Also mark the {openPaper.count === 1 ? paperWord : `${openPaper.count} ${paperWord}s`} on this order as paid
                 <span className="block text-[11px]" style={{ color: 'var(--text-faint)' }}>
                   {money(openPaper.total)} still open. Oldest first, as far as this payment goes — no second bank entry.
                 </span>

@@ -138,6 +138,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         amount: receipt ? receipt.settledFx : (Number(draft.amount) || 0),
         date: input.date,
         reference: input.reference,
+        // The screen can name the invoices, and they are not always this
+        // order's: one remittance often closes several orders at once.
+        invoiceIds: Array.isArray(body.settleInvoiceIds)
+          ? (body.settleInvoiceIds as unknown[]).map(String)
+          : null,
       })
       settleNote = outcome.words
       if (outcome.records.length > 0) {
