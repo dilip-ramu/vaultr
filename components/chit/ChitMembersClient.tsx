@@ -612,8 +612,14 @@ function PaysIn({ speed }: { speed?: Speed }) {
   return (
     <div className="hidden sm:block text-right shrink-0 w-28" title={detail ?? 'Nothing to measure yet'}>
       <p className="text-[13px] font-bold tabular-nums" style={{ color: colour }}>{speedWords(speed)}</p>
-      <p className="text-[10px]" style={{ color: 'var(--text-faint)' }}>
-        {speed?.days == null ? 'to pay' : `to pay · ${speed.months}m`}
+      <p className="text-[10px]" style={{ color: speed && speed.pending > 0 ? 'var(--expense)' : 'var(--text-faint)' }}>
+        {speed?.days == null
+          ? 'to pay'
+          : speed.pending > 0
+            // The months still running are why the figure looks the way it
+            // does. Saying so here saves opening the member to find out.
+            ? `${speed.pending} owing · ${speed.months}m`
+            : `to pay · ${speed.months}m`}
       </p>
     </div>
   )
