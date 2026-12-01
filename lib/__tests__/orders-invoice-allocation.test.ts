@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  invoicedForOrder, ordersOnInvoice, isShared, goodsValue,
+  invoicedForOrder, ordersOnInvoice, isShared, goodsValue, linesToBill, prefillWords,
   billableLines, invoicedQtyByLine, nothingBillableWords,
   type InvoiceLike, type OrderLineLike,
 } from '@/lib/orders/invoiceAllocation'
@@ -187,5 +187,55 @@ describe('goodsValue — what an invoice is worth to the profit', () => {
 
   it('does not divide by a zero invoice', () => {
     expect(goodsValue({ total: 0, subtotal: 0, share: 500 })).toBe(0)
+  })
+})
+
+describe('linesToBill — what a new invoice opens with', () => {
+  const line = (over: Partial<OrderLineLike> & { id: string }): OrderLineLike => ({
+    item: 'Tee', qty: 1000, shippedQty: 0, sellRate: 3, ...over,
+  })
+
+  it('bills what has shipped when something has', () => {
+    const r = linesToBill([line({ id: 'a', shippedQty: 600 })])
+    expect(r.basis).toBe('shipped')
+    expect(r.lines[0].qty).toBe(600)
+  })
+
+  it('falls back to the order quantity when nothing is shipped', () => {
+    // The invoice IS the shipping document half the time. An empty table
+    // reads as a broken prefill.
+    const r = linesToBill([line({ id: 'a' })])
+    expect(r.basis).toBe('ordered')
+    expect(r.lines[0].qty).toBe(1000)
+  })
+
+  it('still leaves out what is already invoiced', () => {
+    const r = linesToBill([line({ id: 'a' })], { a: 400 })
+    expect(r.basis).toBe('ordered')
+    expect(r.lines[0].qty).toBe(600)
+  })
+
+  it('says nothing is left when the order is fully invoiced', () => {
+    const r = linesToBill([line({ id: 'a' })], { a: 1000 })
+    expect(r.basis).toBe('none')
+    expect(r.lines).toEqual([])
+  })
+
+  it('carries the price through either way', () => {
+    expect(linesToBill([line({ id: 'a', sellRate: 3.5 })]).lines[0].rate).toBe(3.5)
+  })
+})
+
+describe('prefillWords', () => {
+  it('warns when the figures came from the order, not a shipment', () => {
+    expect(prefillWords('ordered')).toContain('nothing is marked shipped yet')
+  })
+
+  it('explains an empty invoice', () => {
+    expect(prefillWords('none')).toContain('already invoiced')
+  })
+
+  it('says nothing when the invoice bills a real shipment', () => {
+    expect(prefillWords('shipped')).toBeNull()
   })
 })

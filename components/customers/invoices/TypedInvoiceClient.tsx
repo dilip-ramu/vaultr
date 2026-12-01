@@ -45,6 +45,8 @@ interface Props {
   sourceDocId?: string | null
   /** Raised from an order — the invoice is filed against it. */
   orderId?: string | null
+  /** Where the opening lines came from, when it is not obvious. */
+  prefillNote?: string | null
   /**
    * The customer's other open orders, with their billable lines ready.
    * Adding one puts a second PO on the same invoice.
@@ -85,7 +87,7 @@ const fmt = moneyExact
 let seq = 0
 const newKey = () => `l${++seq}`
 
-export default function TypedInvoiceClient({ customers, companies, initialCustomerId, invoiceId = null, initial, sourceDocId = null, orderId = null, otherOrders = [] }: Props) {
+export default function TypedInvoiceClient({ customers, companies, initialCustomerId, invoiceId = null, initial, sourceDocId = null, orderId = null, prefillNote = null, otherOrders = [] }: Props) {
   const router = useRouter()
   const isEdit = !!invoiceId
   const defaultCompany = companies.find(c => c.is_default) ?? companies[0] ?? null
@@ -297,6 +299,16 @@ export default function TypedInvoiceClient({ customers, companies, initialCustom
           </select>
         </label>
       </div>
+
+      {/* Where the opening lines came from. Filled from the order rather
+          than from a shipment is a sensible default and a thing worth being
+          told — silence there reads as a guess. */}
+      {prefillNote && (
+        <p className="text-[12.5px] rounded-xl px-3 py-2"
+          style={{ background: 'color-mix(in srgb, var(--brand) 8%, transparent)', color: 'var(--text-muted)' }}>
+          {prefillNote}
+        </p>
+      )}
 
       {/* Lines */}
       <div className="rounded-2xl overflow-hidden" style={{ border: '1px solid var(--border)' }}>

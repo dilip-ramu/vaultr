@@ -9,7 +9,7 @@ import { redirect } from 'next/navigation'
 import TypedInvoiceClient from '@/components/customers/invoices/TypedInvoiceClient'
 import FlowShell from '@/components/customers/invoices/FlowShell'
 import { defaultGstFor } from '@/lib/documents/money'
-import { billableLines } from '@/lib/orders/invoiceAllocation'
+import { linesToBill, prefillWords } from '@/lib/orders/invoiceAllocation'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,7 +33,7 @@ async function orderBillableLines(
   orderId: string,
   half: string,
   defaultHsn: string,
-): Promise<OrderDraftLine[]> {
+): Promise<{ lines: OrderDraftLine[]; basis: 'shipped' | 'ordered' | 'none' }> {
   const [{ data: ol }, { data: sizes }, { data: invLines }] = await Promise.all([
     supabase.from('order_lines').select('id, item, qty, sell_rate, shipped_qty, hsn_sac').eq('order_id', orderId).order('line_number'),
     supabase.from('order_line_sizes').select('line_id, qty, shipped_qty').eq('order_id', orderId),
@@ -61,18 +61,22 @@ async function orderBillableLines(
     hsn: (l.hsn_sac as string | null) ?? null,
   }))
 
-  return billableLines(rows, already).map(b => {
-    const src = rows.find(r => r.id === b.orderLineId)
-    return {
-      description: b.item,
-      hsn: (src?.hsn ?? '') || defaultHsn,
-      qty: String(b.qty),
-      rate: String(b.rate),
-      cgst: half, sgst: half,
-      orderId,
-      orderLineId: b.orderLineId,
-    }
-  })
+  const { lines, basis } = linesToBill(rows, already)
+  return {
+    basis,
+    lines: lines.map(b => {
+      const src = rows.find(r => r.id === b.orderLineId)
+      return {
+        description: b.item,
+        hsn: (src?.hsn ?? '') || defaultHsn,
+        qty: String(b.qty),
+        rate: String(b.rate),
+        cgst: half, sgst: half,
+        orderId,
+        orderLineId: b.orderLineId,
+      }
+    }),
+  }
 }
 
 export default async function DirectInvoiceFlowPage({
@@ -101,6 +105,7 @@ export default async function DirectInvoiceFlowPage({
     lines: OrderDraftLine[]
   } | undefined
   let orderCustomer: string | null = null
+  let prefillNote: string | null = null
   if (fromOrder) {
     const [{ data: ord }, { data: ol }] = await Promise.all([
       supabase.from('orders')
@@ -138,6 +143,8 @@ export default async function DirectInvoiceFlowPage({
       const half = String(Number(defaultGstFor(currency, wholeRate)) / 2)
       const defaultHsn = (companyRate?.hsn_sac as string | null) ?? ''
 
+      const billable = await orderBillableLines(supabase, user.id, fromOrder, half, defaultHsn)
+
       orderInitial = {
         customerId: orderCustomer ?? '',
         companyId: (ord.company_id as string | null) ?? '',
@@ -146,8 +153,12 @@ export default async function DirectInvoiceFlowPage({
         notes: '',
         currency,
         // Shipped less already invoiced, each line tagged with this order.
-        lines: await orderBillableLines(supabase, user.id, fromOrder, half, defaultHsn),
+        lines: billable.lines,
       }
+      // Why the table looks the way it does. An invoice filled from the
+      // ORDER rather than from a shipment is a sensible default and a thing
+      // worth being told, not a silent guess.
+      prefillNote = prefillWords(billable.basis)
     }
   }
 
@@ -168,7 +179,7 @@ export default async function DirectInvoiceFlowPage({
     const half = orderInitial ? orderInitial.lines[0]?.cgst ?? '0' : '0'
     for (const o of (others ?? []) as { id: string; number: string; currency: string }[]) {
       if (fromOrder && String(o.id) === fromOrder) continue
-      const lines = await orderBillableLines(supabase, user.id, String(o.id), half, '')
+      const { lines } = await orderBillableLines(supabase, user.id, String(o.id), half, '')
       if (lines.length === 0) continue
       otherOrders.push({ id: String(o.id), number: String(o.number), currency: String(o.currency ?? 'INR'), lines })
     }
@@ -184,6 +195,7 @@ export default async function DirectInvoiceFlowPage({
         initialCustomerId={orderCustomer ?? customer ?? null}
         initial={orderInitial as never}
         orderId={fromOrder ?? null}
+        prefillNote={prefillNote}
         otherOrders={otherOrders}
       />
     </FlowShell>

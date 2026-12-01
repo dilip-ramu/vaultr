@@ -197,3 +197,48 @@ export function goodsValue(i: {
   // either way.
   return Math.round(goods * (share / total) * 100) / 100
 }
+
+/**
+ * What a new invoice should open with, and where the figures came from.
+ *
+ * WHY THIS IS NOT JUST billableLines
+ *
+ * billableLines bills what has SHIPPED. That is right for an order shipped
+ * in two lots: the second invoice must not re-bill the first. But plenty of
+ * orders are invoiced before anything is marked shipped — the invoice IS
+ * the shipping document half the time — and those opened with an empty
+ * table that looked like the prefill was broken.
+ *
+ * So: shipped if there is any, otherwise what was ordered, less whatever is
+ * already invoiced either way. The caller is told which, because "filled
+ * from the order quantity, nothing shipped yet" is the difference between a
+ * helpful default and a wrong invoice.
+ */
+export function linesToBill(
+  orderLines: readonly OrderLineLike[],
+  invoicedQtyByLine: Readonly<Record<string, number>> = {},
+): { lines: BillableLine[]; basis: 'shipped' | 'ordered' | 'none' } {
+  const shipped = billableLines(orderLines, invoicedQtyByLine)
+  if (shipped.length > 0) return { lines: shipped, basis: 'shipped' }
+
+  // Nothing shipped — or all of it already billed. Fall back to the order
+  // itself, which still leaves out anything invoiced already.
+  const ordered = billableLines(
+    orderLines.map(l => ({ ...l, shippedQty: num(l.qty) })),
+    invoicedQtyByLine,
+  )
+  return ordered.length > 0
+    ? { lines: ordered, basis: 'ordered' }
+    : { lines: [], basis: 'none' }
+}
+
+/** The line that explains an opened invoice, or nothing when it is obvious. */
+export function prefillWords(basis: 'shipped' | 'ordered' | 'none'): string | null {
+  if (basis === 'ordered') {
+    return 'Filled from the order quantity — nothing is marked shipped yet. Change the quantities if you are billing part of it.'
+  }
+  if (basis === 'none') {
+    return 'Every piece on this order is already invoiced. Add a line by hand if you are billing something else.'
+  }
+  return null
+}
