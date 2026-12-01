@@ -15,6 +15,7 @@ import { stageMeta, allowedStages, suggestedStage, OPEN_STAGES, stageIndex } fro
 import { formatSizes, lineShipped, type SizeRow } from '@/lib/orders/sizes'
 import { orderDateFlags, whenWords, type DateFlag } from '@/lib/orders/dates'
 import type { OrderFacts, StepKey } from '@/lib/orders/flow'
+import { goodsValue } from '@/lib/orders/invoiceAllocation'
 import type { SummaryInput } from '@/lib/orders/summaryDoc'
 import OrderStepRail from './OrderStepRail'
 import { billPosition, billTone, billDraftFromOrder } from '@/lib/orders/supplierBill'
@@ -45,6 +46,8 @@ export interface CostRow { id: string; name: string; sign: number; basis: CostLi
 export interface DocRow { id: string; doc_type: string; number: string; date: string; total: number }
 export interface CustInvRow {
   id: string; invoice_number: string; invoice_date: string; total: number; currency: string; status: string
+  /** The invoice before tax. The profit is made on the goods. */
+  subtotal?: number | null
   /** What is still owed on it. Missing on an invoice raised before the
    *  column existed, where the whole total is still owed. */
   balance_due?: number | null
@@ -153,7 +156,17 @@ export default function OrderSheet(p: Props) {
     () => plannedFromLines(lines.map(l => ({ qty: l.qty, sellRate: l.sell_rate, costRate: l.cost_rate }))),
     [lines])
 
-  const actualCustomerValue = useMemo(() => p.custInvoices.reduce((t, i) => t + Number(i.total || 0), 0), [p.custInvoices])
+  // What was actually billed for the GOODS on this order. Not the invoice
+  // total: an 8,400 order invoiced at 8,400 plus 5% read as 8,820 against a
+  // planned 8,400, and the 420 of tax showed up as profit. Not the whole
+  // invoice either, when it covers two orders.
+  const actualCustomerValue = useMemo(
+    () => p.custInvoices.reduce((t, i) => t + goodsValue({
+      total: Number(i.total) || 0,
+      subtotal: i.subtotal ?? null,
+      share: typeof i.share === 'number' ? i.share : null,
+    }), 0),
+    [p.custInvoices])
   const actualSupplierCost = useMemo(() => p.bills.reduce((t, b) => t + Number(b.amount || 0), 0), [p.bills])
 
   // An invoice in another currency cannot be added to this total without

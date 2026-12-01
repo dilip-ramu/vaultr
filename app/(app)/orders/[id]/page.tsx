@@ -41,7 +41,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     supabase.from('order_lines').select('*').eq('order_id', id).order('line_number'),
     supabase.from('order_costs').select('*').eq('order_id', id).order('line_number'),
     supabase.from('documents').select('id, doc_type, number, date, total').eq('user_id', uid).eq('order_id', id).order('date', { ascending: false }),
-    supabase.from('recoverable_invoices').select('id, invoice_number, invoice_date, total, balance_due, currency, status').eq('user_id', uid).eq('order_id', id).order('invoice_date', { ascending: false }),
+    supabase.from('recoverable_invoices').select('id, invoice_number, invoice_date, total, subtotal, balance_due, currency, status').eq('user_id', uid).eq('order_id', id).order('invoice_date', { ascending: false }),
     supabase.from('supplier_invoices').select('id, invoice_number, invoice_date, amount, currency, is_paid').eq('user_id', uid).eq('order_id', id).order('invoice_date', { ascending: false }),
     // The attach picker: anything not already on an order. The sell side is
     // narrowed to THIS customer — offering you another customer's sales order
@@ -204,7 +204,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     .filter(x => !headerIds.has(x))
   const { data: sharedInv } = extraIds.length
     ? await supabase.from('recoverable_invoices')
-        .select('id, invoice_number, invoice_date, total, currency, status')
+        .select('id, invoice_number, invoice_date, total, subtotal, currency, status')
         .eq('user_id', uid).in('id', extraIds)
     : { data: [] as Record<string, unknown>[] }
 
@@ -246,6 +246,9 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       invoice_number: String(row.invoice_number ?? ''),
       invoice_date: String(row.invoice_date ?? ''),
       total: Number(row.total) || 0,
+      // Before tax. The profit is made on the goods, not on the GST, which
+      // is collected and handed over.
+      subtotal: row.subtotal == null ? null : Number(row.subtotal),
       balance_due: row.balance_due == null ? null : Number(row.balance_due),
       currency: String(row.currency ?? 'INR'),
       status: String(row.status ?? ''),
