@@ -20,6 +20,16 @@ export interface CollectionRow {
   group_id: string
   month_number: number
   paid_date?: string | null
+  /**
+   * Days this month should count as, overriding the dates.
+   *
+   * For the seat an operator takes himself to fill a group: his own money
+   * moving between his own pockets is not a late payment, and leaving it in
+   * drags an average that is supposed to describe customers. Zero means
+   * "treat it as paid on the day"; any number is allowed, because the honest
+   * figure is sometimes neither zero nor what the dates say.
+   */
+  stats_days?: number | null
 }
 
 export interface AuctionRow {
@@ -68,20 +78,40 @@ export function paymentSpeeds(i: {
 
   // The day each month-due was finally cleared: the LAST payment towards it.
   // Paying in instalments is one slow month, not three.
-  const clearedOn = new Map<string, { member: string; date: string }>()
+  //
+  // A receipt carrying stats_days settles the whole month at that figure. If
+  // two receipts for one month disagree, the later one wins — it was the
+  // later decision.
+  const clearedOn = new Map<string, { member: string; date: string; override: number | null }>()
   for (const c of i.collections) {
     const paid = String(c.paid_date ?? '').slice(0, 10)
     if (!paid) continue
     const key = `${c.member_id}:${c.group_id}:${c.month_number}`
     const had = clearedOn.get(key)
-    if (!had || paid > had.date) clearedOn.set(key, { member: c.member_id, date: paid })
+    const override = typeof c.stats_days === 'number' && Number.isFinite(c.stats_days)
+      ? Math.max(0, Math.round(c.stats_days))
+      : null
+    if (!had || paid > had.date) {
+      // A later receipt moves the cleared date, but silence is not a
+      // decision: an override already made stands until another is made.
+      clearedOn.set(key, { member: c.member_id, date: paid, override: override ?? had?.override ?? null })
+    } else if (override != null) {
+      clearedOn.set(key, { ...had, override })
+    }
   }
 
   const gathered = new Map<string, number[]>()
   const early = new Map<string, number>()
 
-  for (const [key, { member, date }] of clearedOn) {
+  for (const [key, { member, date, override }] of clearedOn) {
     const [, groupId, month] = key.split(':')
+
+    // A month told what it counts as needs no auction to measure against.
+    if (override != null) {
+      gathered.set(member, [...(gathered.get(member) ?? []), override])
+      continue
+    }
+
     const auction = auctionOn.get(`${groupId}:${month}`)
     if (!auction) continue
     const days = daysApart(auction, date)
@@ -141,4 +171,75 @@ export function speedTone(s: Speed | undefined): 'good' | 'fine' | 'slow' | 'non
   if (s.days <= 7) return 'good'
   if (s.days <= 30) return 'fine'
   return 'slow'
+}
+
+/** One month of one seat, with its workings shown. */
+export interface SpeedLine {
+  /** The collection row carrying the decision, so a toggle knows what to patch. */
+  collectionId: string | null
+  groupId: string
+  monthNumber: number
+  auctionDate: string | null
+  clearedOn: string
+  /** What it counts as. */
+  days: number | null
+  /** True when that figure was typed rather than read off the dates. */
+  marked: boolean
+  /** What the dates alone would have said. */
+  byDates: number | null
+}
+
+/**
+ * The rows behind one member's average.
+ *
+ * An average nobody can check is an average nobody should act on — and the
+ * first thing anybody does on seeing "32 days" is ask which months.
+ */
+export function speedLines(i: {
+  memberId: string
+  collections: readonly (CollectionRow & { id?: string | null })[]
+  auctions: readonly AuctionRow[]
+}): SpeedLine[] {
+  const auctionOn = new Map<string, string>()
+  for (const a of i.auctions) {
+    const d = String(a.auction_date ?? '').slice(0, 10)
+    if (d) auctionOn.set(`${a.group_id}:${a.month_number}`, d)
+  }
+
+  const byMonth = new Map<string, SpeedLine>()
+  for (const c of i.collections) {
+    if (c.member_id !== i.memberId) continue
+    const paid = String(c.paid_date ?? '').slice(0, 10)
+    if (!paid) continue
+
+    const key = `${c.group_id}:${c.month_number}`
+    const auction = auctionOn.get(key) ?? null
+    const byDates = auction ? daysApart(auction, paid) : null
+    const override = typeof c.stats_days === 'number' && Number.isFinite(c.stats_days)
+      ? Math.max(0, Math.round(c.stats_days))
+      : null
+
+    const had = byMonth.get(key)
+    const later = !had || paid > had.clearedOn
+    const marked = override != null || (had?.marked ?? false)
+    const days = override ?? (marked && had ? had.days : (byDates == null ? null : Math.max(0, byDates)))
+
+    if (later || override != null) {
+      byMonth.set(key, {
+        // The row that carries the decision, or the latest one, which is
+        // where a decision would be written.
+        collectionId: (c.id as string | null) ?? had?.collectionId ?? null,
+        groupId: c.group_id,
+        monthNumber: c.month_number,
+        auctionDate: auction,
+        clearedOn: later ? paid : (had?.clearedOn ?? paid),
+        days,
+        marked,
+        byDates: later ? byDates : (had?.byDates ?? byDates),
+      })
+    }
+  }
+
+  return [...byMonth.values()].sort((a, b) =>
+    (b.days ?? -1) - (a.days ?? -1) || b.clearedOn.localeCompare(a.clearedOn))
 }

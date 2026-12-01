@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  paymentSpeeds, speedWords, speedDetail, speedTone, daysApart,
+  paymentSpeeds, speedWords, speedDetail, speedTone, daysApart, speedLines,
   type CollectionRow, type AuctionRow,
 } from '@/lib/chit/paymentSpeed'
 
@@ -136,5 +136,113 @@ describe('how it reads', () => {
     expect(speedTone(s(14))).toBe('fine')
     expect(speedTone(s(31))).toBe('slow')
     expect(speedTone(undefined)).toBe('none')
+  })
+})
+
+describe('a month that should not count against the member', () => {
+  it('counts a marked month as the days it is told, not as the dates', () => {
+    // The seat the operator took himself to fill the group. His own money
+    // between his own pockets is not a late payment.
+    const s = paymentSpeeds({
+      auctions,
+      collections: [
+        paid({ member_id: 'm1', month_number: 1, stats_days: 0 }),   // would be 47
+        paid({ member_id: 'm1', month_number: 2 }),                  // 17
+      ],
+    }).get('m1')!
+    expect(s.days).toBe(9)       // (0 + 17) / 2, rounded
+    expect(s.fastest).toBe(0)
+  })
+
+  it('takes any figure, not only zero', () => {
+    const s = paymentSpeeds({
+      auctions,
+      collections: [paid({ member_id: 'm1', stats_days: 5 })],
+    }).get('m1')!
+    expect(s.days).toBe(5)
+  })
+
+  it('needs no auction to measure a marked month against', () => {
+    const s = paymentSpeeds({
+      auctions,
+      collections: [paid({ member_id: 'm1', month_number: 9, stats_days: 0 })],
+    }).get('m1')!
+    expect(s.months).toBe(1)
+    expect(s.days).toBe(0)
+  })
+
+  it('keeps the decision when it was entered on an earlier receipt', () => {
+    const s = paymentSpeeds({
+      auctions,
+      collections: [
+        paid({ member_id: 'm1', paid_date: '2026-11-01', stats_days: 0 }),
+        paid({ member_id: 'm1', paid_date: '2026-12-01' }),
+      ],
+    }).get('m1')!
+    expect(s.days).toBe(0)
+  })
+
+  it('lets the later decision win when two disagree', () => {
+    const s = paymentSpeeds({
+      auctions,
+      collections: [
+        paid({ member_id: 'm1', paid_date: '2026-11-01', stats_days: 3 }),
+        paid({ member_id: 'm1', paid_date: '2026-12-01', stats_days: 0 }),
+      ],
+    }).get('m1')!
+    expect(s.days).toBe(0)
+  })
+
+  it('refuses to make a negative out of a typed figure', () => {
+    const s = paymentSpeeds({
+      auctions,
+      collections: [paid({ member_id: 'm1', stats_days: -10 })],
+    }).get('m1')!
+    expect(s.days).toBe(0)
+  })
+})
+
+describe('speedLines — the workings behind the average', () => {
+  it('gives one row per month, slowest first', () => {
+    const rows = speedLines({
+      memberId: 'm1',
+      auctions,
+      collections: [
+        { ...paid({ member_id: 'm1', month_number: 2 }), id: 'c2' },
+        { ...paid({ member_id: 'm1', month_number: 1 }), id: 'c1' },
+      ],
+    })
+    expect(rows.map(r => r.days)).toEqual([47, 17])
+    expect(rows[0].collectionId).toBe('c1')
+  })
+
+  it('shows what the dates said next to what it counts as', () => {
+    const rows = speedLines({
+      memberId: 'm1',
+      auctions,
+      collections: [{ ...paid({ member_id: 'm1', stats_days: 0 }), id: 'c1' }],
+    })
+    expect(rows[0].days).toBe(0)
+    expect(rows[0].byDates).toBe(47)
+    expect(rows[0].marked).toBe(true)
+  })
+
+  it('leaves out other members', () => {
+    const rows = speedLines({
+      memberId: 'm1',
+      auctions,
+      collections: [{ ...paid({ member_id: 'm2' }), id: 'c9' }],
+    })
+    expect(rows).toEqual([])
+  })
+
+  it('says nothing for a month with no auction rather than guessing', () => {
+    const rows = speedLines({
+      memberId: 'm1',
+      auctions,
+      collections: [{ ...paid({ member_id: 'm1', month_number: 9 }), id: 'c9' }],
+    })
+    expect(rows[0].days).toBeNull()
+    expect(rows[0].auctionDate).toBeNull()
   })
 })
