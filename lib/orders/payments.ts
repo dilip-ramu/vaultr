@@ -130,6 +130,36 @@ export function paymentTransaction(p: PaymentInput, orderNumber: string): Transa
   }
 }
 
+/**
+ * The same bank entry, with the paper it settled written on it.
+ *
+ * A statement line reading "Payment from Contrast Company A/S — ORD-26-0002"
+ * is fine until the payment covered four invoices across three orders, and
+ * then it names one of them and hides the rest. The invoice numbers are what
+ * anyone matching a remittance advice is actually looking for.
+ *
+ * Two or three are named. Beyond that the name would be unreadable, so it
+ * counts them and the full list goes in the notes, which is where somebody
+ * looking for a particular number will open anyway.
+ */
+export function withSettledPapers(
+  draft: TransactionDraft,
+  numbers: readonly (string | null)[],
+): TransactionDraft {
+  const named = numbers.map(n => (n ?? '').trim()).filter(Boolean)
+  if (named.length === 0) return draft
+
+  const head = named.length <= 3
+    ? named.join(', ')
+    : `${named.length} invoices`
+
+  return {
+    ...draft,
+    name: `${draft.name} · ${head}`,
+    notes: [draft.notes, `Settles: ${named.join(', ')}`].filter(Boolean).join(' · '),
+  }
+}
+
 // ── Where the order stands on cash ──────────────────────────────────────────
 
 export interface PaymentRow {

@@ -176,6 +176,10 @@ export default function OrderPayments(p: Props) {
   // Which invoices this payment closes. Starts as the ones on this order,
   // and anything else the customer owes can be added.
   const [tickedInvoices, setTickedInvoices] = useState<Set<string> | null>(null)
+  // What the last save actually did to the paper. A toast disappears; this
+  // stays until the next one, because "nothing was marked paid" is exactly
+  // the sentence somebody needs to still be able to read.
+  const [lastNote, setLastNote] = useState<string | null>(null)
 
   // A foreign-currency receipt: what came in, what the bank took, and what
   // the customer actually settled. The rate is worked out, never typed.
@@ -287,6 +291,7 @@ export default function OrderPayments(p: Props) {
       })
       const data = await res.json()
       if (!res.ok) { notify(data.error ?? 'Could not record that', 'error'); return }
+      setLastNote(data.settleNote ?? null)
       notify(data.settleNote
         ? `${kindLabel(kind, party)} recorded. ${data.settleNote}`
         : `${kindLabel(kind, party)} recorded — the bank entry is posted too`, 'success')
@@ -385,6 +390,14 @@ export default function OrderPayments(p: Props) {
           emptyHint="Nothing billed yet — attach a supplier bill below and this fills in."
         />
       </div>
+
+      {lastNote && (
+        <div className="rounded-xl px-3 py-2 text-[12.5px] flex items-start justify-between gap-3"
+          style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
+          <span>{lastNote}</span>
+          <button onClick={() => setLastNote(null)} className="shrink-0 font-bold" style={{ color: 'var(--text-faint)' }}>×</button>
+        </div>
+      )}
 
       {/* The case the two buttons above cannot handle: one payment covering
           invoices from several orders. It is recorded where the invoices

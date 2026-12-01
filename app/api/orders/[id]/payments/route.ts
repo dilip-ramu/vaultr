@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { paymentProblem, paymentTransaction, type PaymentKind, type PaymentParty } from '@/lib/orders/payments'
+import { paymentProblem, paymentTransaction, withSettledPapers, type PaymentKind, type PaymentParty } from '@/lib/orders/payments'
 import { computeReceipt, type Adjustment } from '@/lib/orders/receipt'
 import { settleForPayment, unsettleForPayment, settledFromRow } from '@/lib/orders/settleRunner'
 
@@ -149,6 +149,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         await supabase.from('order_payments')
           .update({ settled: outcome.records })
           .eq('id', payment.id).eq('user_id', user.id)
+
+        // Put the invoice numbers on the bank entry. A statement line
+        // naming the order alone is no use to anyone matching a remittance
+        // advice against four invoices.
+        const named = withSettledPapers(draft, outcome.records.map(r => r.number))
+        await supabase.from('transactions')
+          .update({ name: named.name, notes: named.notes })
+          .eq('id', txn.id).eq('user_id', user.id)
+      } else {
+        // Asked to settle and settled nothing. Saying so is the whole
+        // point: the money has moved and the invoices have not.
+        settleNote = `${outcome.words} Nothing was marked paid.`
       }
     } catch (e) {
       settleNote = `The payment is saved, but the paper could not be marked: ${

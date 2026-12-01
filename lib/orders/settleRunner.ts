@@ -18,6 +18,12 @@ import { planSettlement, settleWords, type OpenPaper, type SettledRecord } from 
 export interface SettleOutcome {
   records: SettledRecord[]
   words: string
+  /**
+   * Rows that would not update, named. These used to be skipped in silence
+   * while the screen said the paper was settled — the worst of both, since
+   * the money moved and the invoice stayed open with nobody told.
+   */
+  problems: string[]
 }
 
 /**
@@ -105,6 +111,16 @@ export async function settleForPayment(i: {
 
   const plan = planSettlement(papers, amount)
   const records: SettledRecord[] = []
+  const problems: string[] = []
+
+  if (papers.length === 0) {
+    return {
+      records: [], problems,
+      words: side === 'customer'
+        ? 'No open invoice was found to settle.'
+        : 'No open bill was found to settle.',
+    }
+  }
 
   for (const line of plan.lines) {
     const row = rows.get(line.id)
@@ -123,7 +139,10 @@ export async function settleForPayment(i: {
 
       const { error } = await sb.from('recoverable_invoices')
         .update(patch).eq('id', line.id).eq('user_id', uid)
-      if (error) continue
+      if (error) {
+        problems.push(`${line.number ?? 'An invoice'}: ${error.message}`)
+        continue
+      }
 
       // A reimbursement invoice is built out of allocations, and those have
       // their own paid flag that the invoices page reads. Left behind, an
@@ -155,7 +174,10 @@ export async function settleForPayment(i: {
         payment_reference: i.reference ?? null,
         updated_at: new Date().toISOString(),
       }).eq('id', line.id).eq('user_id', uid)
-      if (error) continue
+      if (error) {
+        problems.push(`${line.number ?? 'A bill'}: ${error.message}`)
+        continue
+      }
 
       records.push({
         side, id: line.id, number: line.number, apply: line.apply,
@@ -173,7 +195,13 @@ export async function settleForPayment(i: {
     leftover: Math.round((amount - records.reduce((t, r) => t + r.apply, 0)) * 100) / 100,
   }
 
-  return { records, words: settleWords(done, side) }
+  return {
+    records,
+    problems,
+    words: problems.length > 0
+      ? `${settleWords(done, side)} Could not mark: ${problems.join('; ')}`
+      : settleWords(done, side),
+  }
 }
 
 /**

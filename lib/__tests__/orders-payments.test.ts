@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest'
 import {
   direction, kindLabel, kindHint, paymentProblem, paymentTransaction,
   paymentTotals, supplierBalance, partyBalance, balanceWords, PAYMENT_KINDS,
+  withSettledPapers,
   type PaymentInput,
 } from '@/lib/orders/payments'
 
@@ -173,5 +174,36 @@ describe('where the order stands', () => {
   it('measures the customer side against the invoices', () => {
     const received = [{ kind: 'advance' as const, party: 'customer' as const, amount: 900000 }]
     expect(partyBalance(2000000, received, 'customer')).toBe(1100000)
+  })
+})
+
+describe('withSettledPapers — the invoice numbers on the bank entry', () => {
+  const draft = {
+    account_id: 'a', type: 'income' as const, amount: 100000,
+    date: '2026-12-01', name: 'Payment from Contrast Company A/S — ORD-26-0002',
+    notes: null as string | null,
+  }
+
+  it('names them while there are few', () => {
+    const out = withSettledPapers(draft, ['INV-204', 'INV-205'])
+    expect(out.name).toBe('Payment from Contrast Company A/S — ORD-26-0002 · INV-204, INV-205')
+    expect(out.notes).toBe('Settles: INV-204, INV-205')
+  })
+
+  it('counts them once the name would be unreadable, and keeps the list in the notes', () => {
+    const many = ['INV-1', 'INV-2', 'INV-3', 'INV-4']
+    const out = withSettledPapers(draft, many)
+    expect(out.name).toBe('Payment from Contrast Company A/S — ORD-26-0002 · 4 invoices')
+    expect(out.notes).toBe('Settles: INV-1, INV-2, INV-3, INV-4')
+  })
+
+  it('keeps whatever was already in the notes', () => {
+    const out = withSettledPapers({ ...draft, notes: 'UTR 9981' }, ['INV-204'])
+    expect(out.notes).toBe('UTR 9981 · Settles: INV-204')
+  })
+
+  it('leaves the entry alone when nothing was settled', () => {
+    expect(withSettledPapers(draft, [])).toEqual(draft)
+    expect(withSettledPapers(draft, [null, '  '])).toEqual(draft)
   })
 })
