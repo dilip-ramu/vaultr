@@ -1,7 +1,7 @@
 // Money in the currency the document is actually in.
 
 import { describe, it, expect } from 'vitest'
-import { money, signedMoney, plainAmount, currencySymbol, defaultGstFor } from '@/lib/documents/money'
+import { money, signedMoney, plainAmount, currencySymbol, defaultGstFor, gstSeed } from '@/lib/documents/money'
 
 describe('formatting', () => {
   it('groups rupees the Indian way', () => {
@@ -83,5 +83,26 @@ describe('tax on a foreign-currency document', () => {
     // The export rule wins: an invoice under an LUT carries no tax line at
     // all, whatever the company normally charges at home.
     expect(defaultGstFor('USD', 12)).toBe('0')
+  })
+})
+
+describe('gstSeed — what a fresh line starts at', () => {
+  it('is nil on an export invoice', () => {
+    expect(gstSeed({ currency: 'USD', companyRate: 5, customerGstin: '33ABCDE1234F1Z5' })).toBe('0')
+  })
+
+  it('is nil for a customer with no GST number', () => {
+    // The house rule: no GST details on the customer, no GST on the
+    // invoice, unless it is typed in on the line.
+    expect(gstSeed({ currency: 'INR', companyRate: 5, customerGstin: null })).toBe('0')
+    expect(gstSeed({ currency: 'INR', companyRate: 5, customerGstin: '   ' })).toBe('0')
+  })
+
+  it('uses the company rate for a registered customer', () => {
+    expect(gstSeed({ currency: 'INR', companyRate: 5, customerGstin: '33ABCDE1234F1Z5' })).toBe('5')
+  })
+
+  it('falls back to 18 when the company has no rate set', () => {
+    expect(gstSeed({ currency: 'INR', companyRate: null, customerGstin: '33ABCDE1234F1Z5' })).toBe('18')
   })
 })

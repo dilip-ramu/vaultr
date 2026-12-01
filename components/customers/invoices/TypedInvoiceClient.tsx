@@ -6,10 +6,14 @@ import Link from 'next/link'
 import { ChevronLeft, Plus, Trash2, Loader2 } from 'lucide-react'
 import { notify } from '@/components/shared/Toast'
 import SignatorySelect from '@/components/company-details/SignatorySelect'
-import { moneyExact, defaultGstFor } from '@/lib/documents/money'
+import { moneyExact, defaultGstFor, gstSeed } from '@/lib/documents/money'
 import { CURRENCIES } from '@/lib/currencies'
 
-interface CustomerOption { id: string; name: string }
+interface CustomerOption {
+  id: string; name: string
+  /** No GST number on file means the invoice starts at nil. */
+  gst_number?: string | null
+}
 interface CompanyOption {
   id: string; name: string; is_default: boolean
   cgst_rate: number; sgst_rate: number; hsn_sac: string
@@ -97,22 +101,44 @@ export default function TypedInvoiceClient({ customers, companies, initialCustom
 
   const company = companies.find(c => c.id === companyId) ?? defaultCompany
 
-  const seedLine = (): LineDraft => ({
-    key: newKey(),
-    description: '',
-    hsn:  company?.hsn_sac ?? '996812',
-    qty:  '1',
-    rate: '',
-    cgst: String(company?.cgst_rate ?? 9),
-    sgst: String(company?.sgst_rate ?? 9),
-  })
+  const customer = customers.find(c => c.id === customerId)
+
+  /**
+   * Half the GST a new line starts at — CGST and SGST are each half of it.
+   *
+   * Nil on an export invoice, and nil for a customer with no GST number on
+   * file. Only ever a starting point: what is typed on the line stands.
+   */
+  const seedHalf = () => String(Number(gstSeed({
+    currency,
+    companyRate: company == null ? null : (Number(company.cgst_rate) || 0) + (Number(company.sgst_rate) || 0),
+    customerGstin: customer?.gst_number ?? null,
+  })) / 2)
+
+  /**
+   * A fresh line. Given the lines already there, it copies the tax off the
+   * last one — setting a line to nil and watching the next come back at
+   * 2.5% is how an invoice goes out with tax nobody meant to charge.
+   */
+  const seedLine = (prev?: readonly LineDraft[]): LineDraft => {
+    const last = prev && prev.length > 0 ? prev[prev.length - 1] : null
+    return {
+      key: newKey(),
+      description: '',
+      hsn:  company?.hsn_sac ?? '996812',
+      qty:  '1',
+      rate: '',
+      cgst: last ? last.cgst : seedHalf(),
+      sgst: last ? last.sgst : seedHalf(),
+    }
+  }
   const [lines, setLines] = useState<LineDraft[]>(() =>
     initial?.lines?.length ? initial.lines.map(l => ({ key: newKey(), ...l })) : [seedLine()])
 
   function updateLine(key: string, patch: Partial<LineDraft>) {
     setLines(prev => prev.map(l => l.key === key ? { ...l, ...patch } : l))
   }
-  function addLine() { setLines(prev => [...prev, seedLine()]) }
+  function addLine() { setLines(prev => [...prev, seedLine(prev)]) }
   function removeLine(key: string) {
     setLines(prev => prev.length > 1 ? prev.filter(l => l.key !== key) : prev)
   }
@@ -211,7 +237,21 @@ export default function TypedInvoiceClient({ customers, companies, initialCustom
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-2xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
         <label className="block">
           <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>Customer</span>
-          <select className={inputCls} style={inputStyle} value={customerId} onChange={e => setCustomerId(e.target.value)}>
+          <select className={inputCls} style={inputStyle} value={customerId}
+            onChange={e => {
+              const next = e.target.value
+              setCustomerId(next)
+              // A customer with no GST number on file is billed at nil.
+              // Done on the change, not quietly at save, so what is on the
+              // screen is what goes on the invoice — and still editable.
+              const picked = customers.find(c => c.id === next)
+              const half = String(Number(gstSeed({
+                currency,
+                companyRate: company == null ? null : (Number(company.cgst_rate) || 0) + (Number(company.sgst_rate) || 0),
+                customerGstin: picked?.gst_number ?? null,
+              })) / 2)
+              setLines(prev => prev.map(l => ({ ...l, cgst: half, sgst: half })))
+            }}>
             <option value="">Select customer…</option>
             {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
@@ -241,7 +281,9 @@ export default function TypedInvoiceClient({ customers, companies, initialCustom
               // invoice would put a tax line on a document that must not
               // carry one. Still editable per line.
               const whole = company == null ? null : (Number(company.cgst_rate) || 0) + (Number(company.sgst_rate) || 0)
-              const half = String(Number(defaultGstFor(next, whole)) / 2)
+              const half = String(Number(gstSeed({
+                currency: next, companyRate: whole, customerGstin: customer?.gst_number ?? null,
+              })) / 2)
               setLines(prev => prev.map(l => ({ ...l, cgst: half, sgst: half })))
             }}>
             <option value="INR">INR — Indian Rupee</option>

@@ -78,6 +78,31 @@ export function plainAmount(amount: number, currency = 'INR', maximumFractionDig
  * `companyRate` is the company's full rate, not half of it: CGST 6 + SGST 6
  * is passed as 12.
  */
+/**
+ * The GST to start a line at.
+ *
+ * Three rules, in order:
+ *   - a foreign-currency invoice is zero-rated. An export document must not
+ *     carry a tax line.
+ *   - a customer with no GST number on file is billed at nil, because that
+ *     is the house rule here: no GST details, no GST, unless it is typed in
+ *     on the line.
+ *   - otherwise the company's own rate, and 18 when the company has none,
+ *     since Number(null) is 0 and would quietly nil-rate everybody.
+ *
+ * It only ever SEEDS a line. Whatever is typed over it stands.
+ */
+export function gstSeed(i: {
+  currency: string
+  companyRate?: number | null
+  /** The customer's GST number, if they have one on file. */
+  customerGstin?: string | null
+}): string {
+  if ((i.currency || 'INR') !== 'INR') return '0'
+  if (!String(i.customerGstin ?? '').trim()) return '0'
+  return defaultGstFor(i.currency, i.companyRate)
+}
+
 export function defaultGstFor(currency: string, companyRate?: number | null): string {
   if ((currency || 'INR') !== 'INR') return '0'
   // null is 'not set', and Number(null) is 0 — which would quietly make

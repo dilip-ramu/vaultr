@@ -49,7 +49,9 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     // orderId / orderLineId are carried through on purpose: the lines are
     // deleted and reinserted below, so anything not carried is LOST. Dropping
     // them would quietly un-invoice every order this invoice bills.
-    .map(l => ({ description: (l.description ?? '').trim(), qty: Number(l.qty ?? 0), rate: Number(l.rate ?? 0), hsn: (l.hsn ?? '').trim(), cgst: Number(l.cgst ?? 0), sgst: Number(l.sgst ?? 0), orderId: l.orderId ?? null, orderLineId: l.orderLineId ?? null }))
+    // null is "not sent", 0 is "nil-rated on purpose". Collapsing the two
+    // is what made an edited invoice come back at the company's GST rate.
+    .map(l => ({ description: (l.description ?? '').trim(), qty: Number(l.qty ?? 0), rate: Number(l.rate ?? 0), hsn: (l.hsn ?? '').trim(), cgst: l.cgst == null ? null : Number(l.cgst), sgst: l.sgst == null ? null : Number(l.sgst), orderId: l.orderId ?? null, orderLineId: l.orderLineId ?? null }))
     .filter(l => l.description && l.qty > 0 && l.rate > 0)
   if (!inputLines.length) return NextResponse.json({ error: 'Add at least one line with a description, qty and rate.' }, { status: 400 })
 
@@ -63,7 +65,11 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
   const defHsn = (company?.hsn_sac as string | null) ?? '996812'
 
   const lines = inputLines.map((l, i) => {
-    const cgstRate = l.cgst || defCgst, sgstRate = l.sgst || defSgst, amount = r2(l.qty * l.rate)
+    // A rate that was sent is used, zero and all. The company's rate only
+    // fills in one that was not sent at all.
+    const cgstRate = Number.isFinite(l.cgst as number) ? (l.cgst as number) : defCgst
+    const sgstRate = Number.isFinite(l.sgst as number) ? (l.sgst as number) : defSgst
+    const amount = r2(l.qty * l.rate)
     return { line_number: i + 1, description: l.description, hsn_sac: l.hsn || defHsn, qty: Math.round(l.qty), rate: l.rate, amount, cgst_rate: cgstRate, cgst_amount: r2(amount * cgstRate / 100), sgst_rate: sgstRate, sgst_amount: r2(amount * sgstRate / 100), order_id: l.orderId, order_line_id: l.orderLineId }
   })
   const subtotal = r2(lines.reduce((s, l) => s + l.amount, 0))

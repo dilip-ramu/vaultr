@@ -94,8 +94,11 @@ export async function POST(req: NextRequest) {
       qty:  Number(l.qty ?? 0),
       rate: Number(l.rate ?? 0),
       hsn:  (l.hsn ?? '').trim(),
-      cgst: Number(l.cgst ?? 0),
-      sgst: Number(l.sgst ?? 0),
+      // null means "not sent"; 0 means "nil-rated, deliberately". Collapsing
+      // the two is what made a zero-rated invoice come back at the company's
+      // rate — see the rates below.
+      cgst: l.cgst == null ? null : Number(l.cgst),
+      sgst: l.sgst == null ? null : Number(l.sgst),
       // Which order this line bills. A line that names none falls back to
       // the invoice's own order further down.
       orderId: l.orderId ?? null,
@@ -143,8 +146,12 @@ export async function POST(req: NextRequest) {
 
   // ── Compute lines + totals ────────────────────────────────────────────────
   const lines = inputLines.map((l, i) => {
-    const cgstRate = l.cgst || defCgst
-    const sgstRate = l.sgst || defSgst
+    // `l.cgst || defCgst` was the bug: a deliberate 0 is falsy, so every
+    // nil-rated line silently came back at the company's rate and the
+    // invoice went out with GST on it. A rate that WAS sent is used, zero
+    // and all; the company's rate only fills in a rate that was not.
+    const cgstRate = Number.isFinite(l.cgst as number) ? (l.cgst as number) : defCgst
+    const sgstRate = Number.isFinite(l.sgst as number) ? (l.sgst as number) : defSgst
     const amount   = r2(l.qty * l.rate)
     return {
       line_number: i + 1,
