@@ -261,15 +261,33 @@ export default function OrderSheet(p: Props) {
     costAgreed: planned.supplierCost > 0,
     costsEntered: costs.length > 0,
     hasCustomerInvoice: p.custInvoices.length > 0,
+    // Paid means there is paper and none of it is open. An order with no
+    // invoice yet has not been paid; it has not been billed.
+    customerPaid: p.custInvoices.length > 0 && openInvoices.count === 0,
+    supplierPaid: p.bills.length > 0 && openBills.count === 0,
+    openInvoices: openInvoices.count,
+    openBills: openBills.count,
     closed: locked,
   }
+
+  // One order, one sales order, one purchase order. Once it exists the step
+  // opens THAT one instead of offering to raise a second — two confirmations
+  // of the same job, each with its own number, is a mess the customer sees.
+  const salesOrderDoc = p.docs.find(d => d.doc_type === 'sales_order')
+  const purchaseOrderDoc = p.docs.find(d => d.doc_type === 'purchase_order')
+
   const hrefs: Partial<Record<StepKey, string>> = locked ? {} : {
-    sales_order: `/customers/documents/sales_order/new?fromOrder=${order.id}`,
-    purchase_order: `/suppliers/documents/purchase_order/new?fromOrder=${order.id}`,
+    sales_order: salesOrderDoc
+      ? `/customers/documents/sales_order/${salesOrderDoc.id}/edit`
+      : `/customers/documents/sales_order/new?fromOrder=${order.id}`,
+    purchase_order: purchaseOrderDoc
+      ? `/suppliers/documents/purchase_order/${purchaseOrderDoc.id}/edit`
+      : `/suppliers/documents/purchase_order/new?fromOrder=${order.id}`,
     invoice: `/customers/invoices/direct?fromOrder=${order.id}`,
   }
   function onStep(key: StepKey) {
-    const id = key === 'files' ? 'order-files' : key === 'pl' ? 'order-pl' : null
+    const id = key === 'files' ? 'order-files' : key === 'pl' ? 'order-pl'
+      : (key === 'payment_received' || key === 'supplier_paid') ? 'order-money' : null
     if (id) document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
@@ -677,6 +695,7 @@ export default function OrderSheet(p: Props) {
         </div>
       )}
 
+      <div id="order-money" />
       <OrderPayments
         openInvoices={openInvoices}
         openBills={openBills}

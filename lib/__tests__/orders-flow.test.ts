@@ -7,11 +7,15 @@ const blank: OrderFacts = {
   customerFiles: 0, supplierFiles: 0,
   hasSalesOrder: false, hasPurchaseOrder: false,
   costAgreed: false, costsEntered: false, hasCustomerInvoice: false,
+  customerPaid: false, supplierPaid: false,
 }
 
 describe('the order flow', () => {
   it('runs in the order the work happens', () => {
-    expect(orderFlow(blank).map(s => s.key)).toEqual(['files', 'sales_order', 'purchase_order', 'pl', 'invoice'])
+    expect(orderFlow(blank).map(s => s.key)).toEqual([
+      'files', 'sales_order', 'purchase_order', 'pl', 'invoice',
+      'payment_received', 'supplier_paid',
+    ])
   })
 
   it('points at the first thing not done, and only that one', () => {
@@ -40,7 +44,7 @@ describe('the order flow', () => {
   })
 
   it('points at nothing once everything is done', () => {
-    const all: OrderFacts = { ...blank, customerFiles: 1, hasSalesOrder: true, hasPurchaseOrder: true, costAgreed: true, costsEntered: true, hasCustomerInvoice: true }
+    const all: OrderFacts = { ...blank, customerFiles: 1, hasSalesOrder: true, hasPurchaseOrder: true, costAgreed: true, costsEntered: true, hasCustomerInvoice: true, customerPaid: true, supplierPaid: true }
     expect(nextStep(all)).toBe(null)
     expect(flowProgress(all)).toBe(100)
   })
@@ -51,7 +55,42 @@ describe('the order flow', () => {
 
   it('counts how far along you are', () => {
     expect(flowProgress(blank)).toBe(0)
-    expect(flowProgress({ ...blank, customerFiles: 1, hasSalesOrder: true })).toBe(40)
+    // Two of seven.
+    expect(flowProgress({ ...blank, customerFiles: 1, hasSalesOrder: true })).toBe(29)
+  })
+
+  it('offers to open the sales order rather than raise a second one', () => {
+    const so = orderFlow({ ...blank, hasSalesOrder: true }).find(s => s.key === 'sales_order')
+    expect(so?.doneAction).toBe('Open it')
+    expect(so?.onlyOne).toBe(true)
+    // A file is different: attaching another is a normal thing to want.
+    expect(orderFlow({ ...blank, customerFiles: 1 })[0].onlyOne).toBeUndefined()
+  })
+
+  it('never nags about paying the supplier while anything else is open', () => {
+    // Everything done but the money, both ways. The page asks for the
+    // receipt, because that is the one you chase.
+    const f = {
+      ...blank, customerFiles: 1, hasSalesOrder: true, hasPurchaseOrder: true,
+      costAgreed: true, costsEntered: true, hasCustomerInvoice: true,
+    }
+    expect(nextStep(f)?.key).toBe('payment_received')
+  })
+
+  it('asks for the supplier payment once it is all that is left', () => {
+    const f = {
+      ...blank, customerFiles: 1, hasSalesOrder: true, hasPurchaseOrder: true,
+      costAgreed: true, costsEntered: true, hasCustomerInvoice: true, customerPaid: true,
+    }
+    expect(nextStep(f)?.key).toBe('supplier_paid')
+  })
+
+  it('accepts a supplier paid long before anything else', () => {
+    // Paid on order confirmation, nothing shipped. The flow still asks for
+    // the files and shows the supplier step as done.
+    const f = { ...blank, supplierPaid: true }
+    expect(nextStep(f)?.key).toBe('files')
+    expect(orderFlow(f).find(s => s.key === 'supplier_paid')?.done).toBe(true)
   })
 
   it('says how many files, not just that there are some', () => {

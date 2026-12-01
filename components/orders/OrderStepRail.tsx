@@ -22,7 +22,7 @@ export default function OrderStepRail({ facts, hrefs, onAction }: Props) {
 
   return (
     <div className="rounded-2xl border overflow-hidden" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
         {steps.map((s, i) => {
           const tone = s.done ? 'done' : s.current ? 'current' : 'waiting'
           const bg = tone === 'current' ? 'var(--brand-light)' : 'transparent'
@@ -46,7 +46,7 @@ export default function OrderStepRail({ facts, hrefs, onAction }: Props) {
               {s.action && (
                 <span className="mt-2 inline-flex items-center gap-1 text-[12px] font-bold"
                   style={{ color: tone === 'waiting' && !s.done ? 'var(--text-muted)' : 'var(--brand)' }}>
-                  {s.done ? 'Again' : s.action} <ArrowRight className="w-3 h-3" />
+                  {s.done ? (s.doneAction ?? 'Again') : s.action} <ArrowRight className="w-3 h-3" />
                 </span>
               )}
             </>
