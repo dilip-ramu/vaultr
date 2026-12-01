@@ -1,15 +1,18 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
-  ChevronRight, ChevronDown, Plus,
+  ChevronRight, ChevronDown, Plus, Eye, EyeOff,
   ArrowLeftRight, AlertTriangle, Clock, Wallet, Scale, CreditCard, Building2,
 } from 'lucide-react'
 import { useBalanceVisibility } from '@/components/shared/BalanceVisibility'
 import type { ProfitSummary } from '@/lib/profitability'
+
+/** Remembered separately from the app-wide hide-balances switch. */
+const NW_KEY = 'inex-hide-networth'
 import type { CardDue } from '@/app/(app)/dashboard/page'
 import { creditSummary } from '@/lib/account-metrics'
 import type { Account, Transaction, Profile, BuiltinTypeOverride, Budget, Bill } from '@/lib/types'
@@ -162,6 +165,27 @@ export default function DashboardClient({
   const [showAddTx, setShowAddTx] = useState(false)
   const [payCard, setPayCard] = useState<CardDue | null>(null)
   const [showCompanies, setShowCompanies] = useState(false)
+
+  // NET WORTH, ON ITS OWN SWITCH.
+  //
+  // The app-wide "hide balances" covers every figure on every screen, which
+  // is the wrong tool for the one number you would rather not have on the
+  // screen when somebody walks past your desk. This hides that block alone,
+  // and remembers.
+  //
+  // It starts hidden, and the server renders it hidden, so the figure is
+  // never on screen for the instant before the browser reads what you chose.
+  const [hideNw, setHideNw] = useState(true)
+  useEffect(() => {
+    try { setHideNw(localStorage.getItem(NW_KEY) !== '0') } catch { /* private window */ }
+  }, [])
+  function toggleNw() {
+    setHideNw(prev => {
+      const next = !prev
+      try { localStorage.setItem(NW_KEY, next ? '1' : '0') } catch { /* private window */ }
+      return next
+    })
+  }
   const router = useRouter()
   const [showCustom, setShowCustom] = useState(period === 'custom')
   const [customFrom, setCustomFrom] = useState(periodFrom)
@@ -302,12 +326,29 @@ export default function DashboardClient({
                 a tile you can add to cash is a tile that double-counts every
                 invoice you ever raised. Expand to see how each one gets there. */}
             <div className="col-span-2 md:col-span-1">
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: 'rgba(255,255,255,0.55)' }}>Net Worth</p>
+              <div className="flex items-center gap-2">
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: 'rgba(255,255,255,0.55)' }}>Net Worth</p>
+                <button onClick={toggleNw}
+                  title={hideNw ? 'Show net worth' : 'Hide net worth'}
+                  aria-label={hideNw ? 'Show net worth' : 'Hide net worth'}
+                  className="p-0.5" style={{ color: 'rgba(255,255,255,0.45)' }}>
+                  {hideNw ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                </button>
+              </div>
               <div className="flex items-end gap-2 mt-1">
-                <p className="text-4xl font-extrabold text-white tracking-tight leading-none" style={{ fontVariantNumeric: 'tabular-nums' }}>{mc(nw.grand)}</p>
+                <p className="text-4xl font-extrabold text-white tracking-tight leading-none" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {hideNw ? '••••••' : mc(nw.grand)}
+                </p>
               </div>
 
-              {/* The three things it is made of. */}
+              {/* The three things it is made of. Hidden with the figure: a
+                  breakdown that adds up to the number you are covering is not
+                  covering anything. */}
+              {hideNw ? (
+                <p className="mt-2.5 text-[11px]" style={{ color: 'rgba(255,255,255,0.4)' }}>
+                  Tap the eye to show it.
+                </p>
+              ) : (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2.5 text-[11px]" style={{ color: 'rgba(255,255,255,0.5)' }}>
                 <span>Cash <span className="font-bold text-white">{mc(nw.personal.cash)}</span></span>
                 <span>Assets <span className="font-bold text-white">{mc(nw.personal.assets)}</span></span>
@@ -334,8 +375,10 @@ export default function DashboardClient({
                 )}
               </div>
 
+              )}
+
               {/* ── Per company ─────────────────────────────────────────────── */}
-              {showCompanies && nw.companies.length > 0 && (
+              {!hideNw && showCompanies && nw.companies.length > 0 && (
                 <div className="mt-3 rounded-2xl overflow-hidden" style={{ background: 'rgba(0,0,0,0.16)' }}>
                   {nw.companies.map(c => (
                     <Link
@@ -378,7 +421,7 @@ export default function DashboardClient({
 
               {/* Money we CANNOT value is NOT in the total above. Saying so is the
                   whole point — a silent zero would just delete it. */}
-              {nw.excluded.length > 0 && (
+              {!hideNw && nw.excluded.length > 0 && (
                 <p className="text-[10.5px] mt-2" style={{ color: '#FCD34D' }}>
                   Not counted: {nw.excluded.map(e => `${e.what} (${e.why})`).join(' · ')}
                 </p>
