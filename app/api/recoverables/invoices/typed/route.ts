@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { checkInvoiceNumber, normalizeInvoiceNumber } from '@/lib/recoverables/invoiceNumber'
 import { getNextInvoiceNumber } from '@/lib/recoverables/invoices/number'
 
 /**
@@ -45,12 +46,29 @@ interface TypedLineInput {
   orderLineId?: string | null
 }
 
+/** Every invoice number already in use, so a clash is refused with a
+ *  message somebody can act on rather than a database error. */
+async function takenNumbers(
+  supabase: Awaited<ReturnType<typeof createClient>>, userId: string,
+): Promise<Map<string, string>> {
+  const { data } = await supabase.from('recoverable_invoices')
+    .select('id, invoice_number').eq('user_id', userId)
+  const taken = new Map<string, string>()
+  for (const r of (data ?? []) as { id: string; invoice_number: string | null }[]) {
+    const n = normalizeInvoiceNumber(r.invoice_number)
+    if (n) taken.set(n, String(r.id))
+  }
+  return taken
+}
+
 export async function POST(req: NextRequest) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   let body: {
+    /** Typed in to override the series. Blank keeps the generated one. */
+    invoiceNumber?: string | null
     customerId?: string
     companyId?: string | null
     invoiceDate?: string
@@ -129,10 +147,22 @@ export async function POST(req: NextRequest) {
   const defSgst = Number(company?.sgst_rate ?? 9)
   const defHsn  = (company?.hsn_sac as string | null) ?? '996812'
 
-  // ── Invoice number (per-company counter, same as courier path) ────────────
+  // ── Invoice number ────────────────────────────────────────────────────────
+  //
+  // Typed in, when it was: a series started mid-year, a number already used
+  // on paper, a customer with their own format. Otherwise the company's
+  // counter, which is right nearly always.
   let invoiceNumber: string
   const resolvedCompanyId: string | null = company?.id ?? null
-  if (company) {
+
+  const wanted = checkInvoiceNumber(body.invoiceNumber, await takenNumbers(supabase, user.id))
+  if (!wanted.ok) return NextResponse.json({ error: wanted.reason }, { status: 400 })
+
+  if (wanted.number) {
+    invoiceNumber = wanted.number
+    // The counter is left alone on purpose. A hand-typed number is an
+    // exception, not the series moving on.
+  } else if (company) {
     const current = Number(company.next_invoice_number ?? 1)
     const prefix  = String(company.invoice_prefix ?? 'INV-')
     invoiceNumber = prefix + String(current).padStart(6, '0')

@@ -16,7 +16,7 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
   const [{ data: invoice }, { data: lines }, { data: customers }, { data: companies }] = await Promise.all([
     supabase.from('recoverable_invoices').select('*').eq('id', id).eq('user_id', user.id).maybeSingle(),
     supabase.from('recoverable_invoice_lines').select('*').eq('invoice_id', id).order('line_number', { ascending: true }),
-    supabase.from('customers').select('id, name').eq('user_id', user.id).order('name'),
+    supabase.from('customers').select('id, name, gst_number').eq('user_id', user.id).order('name'),
     supabase.from('companies').select('id, name, is_default, cgst_rate, sgst_rate, hsn_sac').eq('user_id', user.id).order('is_default', { ascending: false }).order('created_at', { ascending: true }),
   ])
 
@@ -36,10 +36,11 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
 
   return (
     <TypedInvoiceClient
-      customers={(customers ?? []).map(c => ({ id: c.id, name: c.name }))}
+      customers={(customers ?? []).map(c => ({ id: c.id, name: c.name, gst_number: (c as { gst_number?: string | null }).gst_number ?? null }))}
       companies={(companies ?? []).map(c => ({ id: c.id, name: c.name, is_default: !!c.is_default, cgst_rate: Number(c.cgst_rate ?? 9), sgst_rate: Number(c.sgst_rate ?? 9), hsn_sac: (c.hsn_sac as string | null) ?? '996812' }))}
       initialCustomerId={null}
       invoiceId={id}
+      invoiceNumber={(inv.invoice_number as string | null) ?? null}
       initial={{
         customerId: (inv.customer_id as string | null) ?? '',
         companyId: (inv.company_id as string | null) ?? '',

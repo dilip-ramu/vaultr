@@ -47,6 +47,8 @@ interface Props {
   orderId?: string | null
   /** Where the opening lines came from, when it is not obvious. */
   prefillNote?: string | null
+  /** The number this invoice already carries, when editing one. */
+  invoiceNumber?: string | null
   /**
    * The customer's other open orders, with their billable lines ready.
    * Adding one puts a second PO on the same invoice.
@@ -87,7 +89,7 @@ const fmt = moneyExact
 let seq = 0
 const newKey = () => `l${++seq}`
 
-export default function TypedInvoiceClient({ customers, companies, initialCustomerId, invoiceId = null, initial, sourceDocId = null, orderId = null, prefillNote = null, otherOrders = [] }: Props) {
+export default function TypedInvoiceClient({ customers, companies, initialCustomerId, invoiceId = null, initial, sourceDocId = null, orderId = null, prefillNote = null, invoiceNumber: existingNumber = null, otherOrders = [] }: Props) {
   const router = useRouter()
   const isEdit = !!invoiceId
   const defaultCompany = companies.find(c => c.is_default) ?? companies[0] ?? null
@@ -99,6 +101,10 @@ export default function TypedInvoiceClient({ customers, companies, initialCustom
   const [notes, setNotes] = useState(initial?.notes || '')
   const [signatoryId, setSignatoryId] = useState<string | null>(initial?.signatoryId ?? null)
   const [currency, setCurrency] = useState(initial?.currency ?? 'INR')
+  // The number. Generated from the company's series unless it is typed in —
+  // a series started mid-year, a number already used on paper, a customer
+  // with their own format.
+  const [number, setNumber] = useState(existingNumber ?? '')
   const [saving, setSaving] = useState(false)
 
   const company = companies.find(c => c.id === companyId) ?? defaultCompany
@@ -204,7 +210,7 @@ export default function TypedInvoiceClient({ customers, companies, initialCustom
       const res = await fetch(isEdit ? `/api/recoverables/invoices/typed/${invoiceId}` : '/api/recoverables/invoices/typed', {
         method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerId, companyId, invoiceDate, paymentTerms, notes, signatoryId, sourceDocId, orderId, currency, lines: payloadLines }),
+        body: JSON.stringify({ invoiceNumber: number.trim() || null, customerId, companyId, invoiceDate, paymentTerms, notes, signatoryId, sourceDocId, orderId, currency, lines: payloadLines }),
       })
       const data = await res.json()
       if (!res.ok) { notify(data.error ?? (isEdit ? 'Could not update invoice' : 'Could not create invoice'), 'error'); return }
@@ -268,6 +274,16 @@ export default function TypedInvoiceClient({ customers, companies, initialCustom
         <label className="block">
           <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>Authorised signatory</span>
           <SignatorySelect companyId={companyId || null} value={signatoryId} onChange={setSignatoryId} className={inputCls} style={inputStyle} autoDefault={!isEdit} />
+        </label>
+        <label className="block">
+          <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>Invoice number</span>
+          <input className={inputCls} style={inputStyle} value={number} onChange={e => setNumber(e.target.value)}
+            placeholder={isEdit ? '' : 'next in your series'} />
+          <span className="block mt-1 text-[10px]" style={{ color: 'var(--text-faint)' }}>
+            {isEdit
+              ? 'Changing this changes the number everywhere — the PDF, the ledger, anything already sent.'
+              : 'Leave it blank and the next number in your series is used.'}
+          </span>
         </label>
         <label className="block">
           <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>Invoice date</span>

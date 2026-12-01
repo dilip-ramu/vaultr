@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { checkInvoiceNumber, normalizeInvoiceNumber } from '@/lib/recoverables/invoiceNumber'
 
 // PATCH /api/recoverables/invoices/typed/[id]
 // Edit every detail of a typed GST tax invoice (customer, company, date, terms,
@@ -24,13 +25,28 @@ interface TypedLineInput {
 }
 type RouteContext = { params: Promise<{ id: string }> }
 
+/** Every invoice number already in use, so a clash is refused with a
+ *  message somebody can act on rather than a database error. */
+async function takenNumbers(
+  supabase: Awaited<ReturnType<typeof createClient>>, userId: string,
+): Promise<Map<string, string>> {
+  const { data } = await supabase.from('recoverable_invoices')
+    .select('id, invoice_number').eq('user_id', userId)
+  const taken = new Map<string, string>()
+  for (const r of (data ?? []) as { id: string; invoice_number: string | null }[]) {
+    const n = normalizeInvoiceNumber(r.invoice_number)
+    if (n) taken.set(n, String(r.id))
+  }
+  return taken
+}
+
 export async function PATCH(req: NextRequest, { params }: RouteContext) {
   const { id } = await params
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  let body: { customerId?: string; companyId?: string | null; invoiceDate?: string; paymentTerms?: string; notes?: string | null; signatoryId?: string | null; currency?: string | null; lines?: TypedLineInput[] }
+  let body: { invoiceNumber?: string | null; customerId?: string; companyId?: string | null; invoiceDate?: string; paymentTerms?: string; notes?: string | null; signatoryId?: string | null; currency?: string | null; lines?: TypedLineInput[] }
   try { body = await req.json() } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }) }
 
   const { customerId, companyId, invoiceDate = new Date().toISOString().slice(0, 10), paymentTerms = 'due_on_receipt', notes, signatoryId, lines: rawLines, currency: rawCurrency } = body
@@ -54,6 +70,12 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     .map(l => ({ description: (l.description ?? '').trim(), qty: Number(l.qty ?? 0), rate: Number(l.rate ?? 0), hsn: (l.hsn ?? '').trim(), cgst: l.cgst == null ? null : Number(l.cgst), sgst: l.sgst == null ? null : Number(l.sgst), orderId: l.orderId ?? null, orderLineId: l.orderLineId ?? null }))
     .filter(l => l.description && l.qty > 0 && l.rate > 0)
   if (!inputLines.length) return NextResponse.json({ error: 'Add at least one line with a description, qty and rate.' }, { status: 400 })
+
+  // The number can be changed. It travels: the PDF, the ledger, anything
+  // already sent — so it is checked against every other invoice first.
+  const wanted = checkInvoiceNumber(body.invoiceNumber, await takenNumbers(supabase, user.id), id)
+  if (!wanted.ok) return NextResponse.json({ error: wanted.reason }, { status: 400 })
+  const numberPatch = wanted.number ? { invoice_number: wanted.number } : {}
 
   const { data: customer } = await supabase.from('customers').select('id, name, address, gst_number, state').eq('id', customerId).eq('user_id', user.id).maybeSingle()
   if (!customer) return NextResponse.json({ error: 'Customer not found' }, { status: 400 })
@@ -82,6 +104,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
   const { error: invErr } = await supabase.from('recoverable_invoices').update({
     company_id: companyId ?? null,
     customer_name: customer.name, customer_id: customer.id,
+    ...(numberPatch),
     customer_address: (customer as { address: string | null }).address,
     customer_gstin: (customer as { gst_number: string | null }).gst_number,
     customer_state: (customer as { state: string | null }).state,
