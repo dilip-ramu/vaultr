@@ -19,7 +19,7 @@ export default async function ChitMembersPage() {
   // know; nobody was being told.
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 
-  const [{ data }, { data: collections }, { data: auctions }, { data: openDues }] = await Promise.all([
+  const [{ data }, { data: collections }, { data: auctions }, { data: openDues }, { data: seats }] = await Promise.all([
     supabase.from('chit_members').select('*').eq('user_id', uid).order('name'),
     // stats_days comes too: a month marked as paid on the day has to read
     // that way HERE as well, or the list and the member's own page disagree
@@ -33,12 +33,18 @@ export default async function ChitMembersPage() {
     // member finally pays.
     supabase.from('chit_receivables')
       .select('member_id, group_id, month_number').eq('user_id', uid).neq('status', 'PAID'),
+    // Seats, which is the surer source of what is owed: every month a group
+    // has auctioned is owed by whoever sits in it, whether or not anybody
+    // wrote a receivables row.
+    supabase.from('chit_group_members')
+      .select('member_id, group_id').eq('user_id', uid),
   ])
 
   const speeds = paymentSpeeds({
     collections: (collections ?? []) as { member_id: string; group_id: string; month_number: number; paid_date: string | null; stats_days: number | null }[],
     auctions: (auctions ?? []) as { group_id: string; month_number: number; auction_date: string | null }[],
     openDues: (openDues ?? []) as { member_id: string; group_id: string; month_number: number }[],
+    seats: (seats ?? []) as { member_id: string; group_id: string }[],
     today,
   })
 

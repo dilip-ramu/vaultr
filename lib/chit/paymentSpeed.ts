@@ -45,6 +45,12 @@ export interface OpenDueRow {
   month_number: number
 }
 
+/** A seat. Every auctioned month of that group is owed by whoever sits in it. */
+export interface SeatRow {
+  member_id: string
+  group_id: string
+}
+
 export interface Speed {
   /** Average days from auction to payment. Null when nothing can be measured. */
   days: number | null
@@ -86,6 +92,14 @@ export function paymentSpeeds(i: {
    * Tomorrow the same month counts as one more.
    */
   openDues?: readonly OpenDueRow[]
+  /**
+   * Seats, which is the better source of what is owed: every month a group
+   * has auctioned is owed by everyone sitting in it. A receivables row can
+   * be missing; a seat and an auction cannot, and a member who has paid
+   * nothing at all should still read as "so many days and counting" rather
+   * than as nothing to measure.
+   */
+  seats?: readonly SeatRow[]
   /** Today, so the running count is measured from somewhere. */
   today?: string
 }): Map<string, Speed> {
@@ -149,10 +163,29 @@ export function paymentSpeeds(i: {
   // Months still owed. The clock started at the auction and has not stopped.
   const pendingBy = new Map<string, number>()
   const today = i.today ?? new Date().toISOString().slice(0, 10)
-  for (const d of i.openDues ?? []) {
+
+  // What each group has auctioned, for working out what a seat owes.
+  const monthsOf = new Map<string, { month: number; date: string }[]>()
+  for (const a of i.auctions) {
+    const d = String(a.auction_date ?? '').slice(0, 10)
+    if (!d) continue
+    monthsOf.set(a.group_id, [...(monthsOf.get(a.group_id) ?? []), { month: a.month_number, date: d }])
+  }
+
+  const dues: OpenDueRow[] = [...(i.openDues ?? [])]
+  for (const seat of i.seats ?? []) {
+    for (const m of monthsOf.get(seat.group_id) ?? []) {
+      dues.push({ member_id: seat.member_id, group_id: seat.group_id, month_number: m.month })
+    }
+  }
+
+  // Two seats in one group do not owe the same month twice.
+  const counted = new Set<string>()
+  for (const d of dues) {
     const key = `${d.member_id}:${d.group_id}:${d.month_number}`
     // Already cleared: not open, whatever the receivable row still says.
-    if (clearedOn.has(key)) continue
+    if (clearedOn.has(key) || counted.has(key)) continue
+    counted.add(key)
     const auction = auctionOn.get(`${d.group_id}:${d.month_number}`)
     if (!auction) continue
     const days = daysApart(auction, today)
@@ -238,6 +271,7 @@ export function speedLines(i: {
   collections: readonly (CollectionRow & { id?: string | null })[]
   auctions: readonly AuctionRow[]
   openDues?: readonly OpenDueRow[]
+  seats?: readonly SeatRow[]
   today?: string
 }): SpeedLine[] {
   const auctionOn = new Map<string, string>()
@@ -282,7 +316,17 @@ export function speedLines(i: {
 
   // Months still owed, counted as the days they have run so far.
   const today = i.today ?? new Date().toISOString().slice(0, 10)
-  for (const d of i.openDues ?? []) {
+
+  const owed: OpenDueRow[] = [...(i.openDues ?? [])]
+  for (const seat of i.seats ?? []) {
+    if (seat.member_id !== i.memberId) continue
+    for (const a of i.auctions) {
+      if (a.group_id !== seat.group_id) continue
+      owed.push({ member_id: seat.member_id, group_id: seat.group_id, month_number: a.month_number })
+    }
+  }
+
+  for (const d of owed) {
     if (d.member_id !== i.memberId) continue
     const key = `${d.group_id}:${d.month_number}`
     if (byMonth.has(key)) continue

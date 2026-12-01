@@ -343,3 +343,52 @@ describe('a month still owed keeps counting', () => {
     expect(speedDetail(s)).toContain('1 still owing')
   })
 })
+
+describe('a member who has paid nothing at all', () => {
+  const seats = [{ member_id: 'm1', group_id: 'g1' }]
+
+  it('still has a figure, from the months their seat owes', () => {
+    // Nothing paid, two months auctioned: 47 days and 17 days, both still
+    // running. "Nothing to measure" was the wrong answer.
+    const s = paymentSpeeds({ auctions, collections: [], seats, today: '2026-12-01' }).get('m1')!
+    expect(s.months).toBe(2)
+    expect(s.pending).toBe(2)
+    expect(s.days).toBe(32)
+  })
+
+  it('needs no receivables row to know what is owed', () => {
+    const s = paymentSpeeds({ auctions, collections: [], seats, today: '2026-12-01' }).get('m1')
+    expect(s).toBeDefined()
+  })
+
+  it('does not owe a month it has already paid', () => {
+    const s = paymentSpeeds({
+      auctions, seats, today: '2026-12-01',
+      collections: [paid({ member_id: 'm1', month_number: 1 })],
+    }).get('m1')!
+    expect(s.pending).toBe(1)
+    expect(s.months).toBe(2)
+  })
+
+  it('does not owe the same month twice for two seats in one group', () => {
+    const s = paymentSpeeds({
+      auctions, collections: [], today: '2026-12-01',
+      seats: [{ member_id: 'm1', group_id: 'g1' }, { member_id: 'm1', group_id: 'g1' }],
+    }).get('m1')!
+    expect(s.pending).toBe(2)
+  })
+
+  it('owes months in every group they sit in', () => {
+    const s = paymentSpeeds({
+      auctions, collections: [], today: '2026-12-01',
+      seats: [{ member_id: 'm1', group_id: 'g1' }, { member_id: 'm1', group_id: 'g2' }],
+    }).get('m1')!
+    expect(s.pending).toBe(3)
+  })
+
+  it('shows every owed month in the workings', () => {
+    const rows = speedLines({ memberId: 'm1', auctions, collections: [], seats, today: '2026-12-01' })
+    expect(rows.map(r => r.open)).toEqual([true, true])
+    expect(lineWords(rows[0])).toBe('47d owing')
+  })
+})

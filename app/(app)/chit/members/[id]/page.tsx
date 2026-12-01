@@ -82,11 +82,16 @@ export default async function ChitMemberPage({ params }: Props) {
     .filter(d => d.status !== 'PAID')
     .map(d => ({ member_id: d.member_id, group_id: d.group_id, month_number: d.month_number }))
 
+  // Their seats: every auctioned month of a group they sit in is owed until
+  // it is paid, whether or not a receivables row was ever written.
+  const mySeats = ((memberships ?? []) as { group_id: string; member_id: string }[])
+    .map(m => ({ member_id: m.member_id, group_id: m.group_id }))
+
   const speed = paymentSpeeds({
-    collections: speedCollections, auctions: speedAuctions, openDues, today,
+    collections: speedCollections, auctions: speedAuctions, openDues, seats: mySeats, today,
   }).get(id)
   const lines = speedLines({
-    memberId: id, collections: speedCollections, auctions: speedAuctions, openDues, today,
+    memberId: id, collections: speedCollections, auctions: speedAuctions, openDues, seats: mySeats, today,
   })
   const groupNames = Object.fromEntries(
     ((groups ?? []) as { id: string; name: string }[]).map(g => [g.id, g.name]))
