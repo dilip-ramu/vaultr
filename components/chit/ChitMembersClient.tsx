@@ -14,12 +14,17 @@ import MemberAvatar from './MemberAvatar'
 import { notify } from '@/components/shared/Toast'
 import { confirmDialog } from '@/components/shared/ConfirmDialog'
 import type { ChitMember } from '@/lib/chit/types'
+import { speedWords, speedDetail, speedTone, type Speed } from '@/lib/chit/paymentSpeed'
 
-export default function ChitMembersClient({ initialMembers }: { initialMembers: ChitMember[] }) {
+export default function ChitMembersClient({ initialMembers, speeds = {} }: {
+  initialMembers: ChitMember[]
+  /** How long each member takes to pay, keyed by member id. */
+  speeds?: Record<string, Speed>
+}) {
   const router = useRouter()
   const [members, setMembers] = useState(initialMembers)
   const [q, setQ] = useState('')
-  const [sort, setSort] = useState<'name' | 'code' | 'recent'>('name')
+  const [sort, setSort] = useState<'name' | 'code' | 'recent' | 'slowest'>('name')
   const [filter, setFilter] = useState<'all' | 'active' | 'inactive' | 'portal' | 'no_phone'>('all')
 
   /** What the next member will be numbered. One past the HIGHEST issued, so a
@@ -60,8 +65,17 @@ export default function ChitMembersClient({ initialMembers }: { initialMembers: 
       return (a.member_code ?? '').localeCompare(b.member_code ?? '')
     })
     if (sort === 'recent') sorted.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    // Slowest first, and a member with nothing measured sinks rather than
+    // sorting as if they paid on the day.
+    if (sort === 'slowest') sorted.sort((a, b) => {
+      const x = speeds[a.id]?.days, y = speeds[b.id]?.days
+      if (x == null && y == null) return a.name.localeCompare(b.name)
+      if (x == null) return 1
+      if (y == null) return -1
+      return y - x
+    })
     return sorted
-  }, [members, q, sort, filter])
+  }, [members, q, sort, filter, speeds])
 
   // ── Member portal (v115) ──────────────────────────────────────────────────
   // Access is per member and off by default. Turning it OFF also signs the
@@ -173,6 +187,7 @@ export default function ChitMembersClient({ initialMembers }: { initialMembers: 
             <option value="name">Sort: Name</option>
             <option value="code">Sort: Member number</option>
             <option value="recent">Sort: Recently added</option>
+            <option value="slowest">Sort: Slowest to pay</option>
           </select>
         </div>
       </div>
@@ -201,6 +216,12 @@ export default function ChitMembersClient({ initialMembers }: { initialMembers: 
                 {m.pan && <span>· PAN {m.pan}</span>}
               </p>
             </Link>
+            {/* HOW LONG THEY TAKE TO PAY.
+                From the auction of a month to the day it was cleared,
+                averaged over every month of every seat they hold. The one
+                number that says what a member is like to deal with. */}
+            <PaysIn speed={speeds[m.id]} />
+
             {/* Portal access. Deliberately three separate controls: switching
                 access on is not the same as sending a link, and revoking is not
                 the same as switching off. */}
@@ -576,6 +597,24 @@ function InviteSheet({
           </p>
         )}
       </div>
+    </div>
+  )
+}
+
+/** The pays-in column. Hidden on a phone, where the row is already full. */
+function PaysIn({ speed }: { speed?: Speed }) {
+  const tone = speedTone(speed)
+  const colour = tone === 'slow' ? 'var(--expense)'
+    : tone === 'good' ? 'var(--income)'
+    : tone === 'fine' ? 'var(--text)'
+    : 'var(--text-faint)'
+  const detail = speedDetail(speed)
+  return (
+    <div className="hidden sm:block text-right shrink-0 w-28" title={detail ?? 'Nothing to measure yet'}>
+      <p className="text-[13px] font-bold tabular-nums" style={{ color: colour }}>{speedWords(speed)}</p>
+      <p className="text-[10px]" style={{ color: 'var(--text-faint)' }}>
+        {speed?.days == null ? 'to pay' : `to pay · ${speed.months}m`}
+      </p>
     </div>
   )
 }

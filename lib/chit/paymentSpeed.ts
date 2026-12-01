@@ -1,0 +1,144 @@
+// How long a member takes to pay.
+//
+// The books already know. Every collection has a date and every auctioned
+// month has one, and the gap between them is the only honest measure of a
+// member there is: not whether they owe money today, but how long they
+// usually take.
+//
+// WHY PER MONTH AND NOT PER RECEIPT
+//
+// A member who pays one month in three instalments has not been slow three
+// times; they have been slow once. So each MONTH of each group is measured
+// once, from its auction to the day the last rupee for it came in. Someone
+// who clears two months today, one auctioned 47 days ago and one 17, took
+// 47 and 17 — an average of 32. That is the number this produces.
+//
+// Pure. A figure that labels a customer slow had better be checkable.
+
+export interface CollectionRow {
+  member_id: string
+  group_id: string
+  month_number: number
+  paid_date?: string | null
+}
+
+export interface AuctionRow {
+  group_id: string
+  month_number: number
+  auction_date?: string | null
+}
+
+export interface Speed {
+  /** Average days from auction to payment. Null when nothing can be measured. */
+  days: number | null
+  /** How many month-dues that average is built from. */
+  months: number
+  fastest: number | null
+  slowest: number | null
+  /** Months cleared before the auction was even held. */
+  early: number
+}
+
+const EMPTY: Speed = { days: null, months: 0, fastest: null, slowest: null, early: 0 }
+
+/** Whole days from one ISO date to another. Negative when `to` is earlier. */
+export function daysApart(from: string, to: string): number | null {
+  const a = Date.parse(`${String(from).slice(0, 10)}T00:00:00Z`)
+  const b = Date.parse(`${String(to).slice(0, 10)}T00:00:00Z`)
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null
+  return Math.round((b - a) / 86400000)
+}
+
+/**
+ * Every member's average, across every seat in every group.
+ *
+ * A payment for a month with no auction on record is skipped rather than
+ * guessed at: there is no day to count from, and inventing one would put a
+ * number against a member that cannot be explained to them.
+ */
+export function paymentSpeeds(i: {
+  collections: readonly CollectionRow[]
+  auctions: readonly AuctionRow[]
+}): Map<string, Speed> {
+  const auctionOn = new Map<string, string>()
+  for (const a of i.auctions) {
+    const d = String(a.auction_date ?? '').slice(0, 10)
+    if (d) auctionOn.set(`${a.group_id}:${a.month_number}`, d)
+  }
+
+  // The day each month-due was finally cleared: the LAST payment towards it.
+  // Paying in instalments is one slow month, not three.
+  const clearedOn = new Map<string, { member: string; date: string }>()
+  for (const c of i.collections) {
+    const paid = String(c.paid_date ?? '').slice(0, 10)
+    if (!paid) continue
+    const key = `${c.member_id}:${c.group_id}:${c.month_number}`
+    const had = clearedOn.get(key)
+    if (!had || paid > had.date) clearedOn.set(key, { member: c.member_id, date: paid })
+  }
+
+  const gathered = new Map<string, number[]>()
+  const early = new Map<string, number>()
+
+  for (const [key, { member, date }] of clearedOn) {
+    const [, groupId, month] = key.split(':')
+    const auction = auctionOn.get(`${groupId}:${month}`)
+    if (!auction) continue
+    const days = daysApart(auction, date)
+    if (days == null) continue
+
+    if (days < 0) {
+      // Paid before the auction was held. Not slow by any reading, and
+      // counting it as a negative would flatter the average into nonsense.
+      early.set(member, (early.get(member) ?? 0) + 1)
+      gathered.set(member, [...(gathered.get(member) ?? []), 0])
+      continue
+    }
+    gathered.set(member, [...(gathered.get(member) ?? []), days])
+  }
+
+  const out = new Map<string, Speed>()
+  for (const [member, list] of gathered) {
+    if (list.length === 0) { out.set(member, EMPTY); continue }
+    const total = list.reduce((t, d) => t + d, 0)
+    out.set(member, {
+      days: Math.round(total / list.length),
+      months: list.length,
+      fastest: Math.min(...list),
+      slowest: Math.max(...list),
+      early: early.get(member) ?? 0,
+    })
+  }
+  return out
+}
+
+/** '32 days', 'same day', '—'. */
+export function speedWords(s: Speed | undefined): string {
+  if (!s || s.days == null) return '—'
+  if (s.days === 0) return 'same day'
+  return `${s.days} day${s.days === 1 ? '' : 's'}`
+}
+
+/** What it is built from, for the line underneath. */
+export function speedDetail(s: Speed | undefined): string | null {
+  if (!s || s.days == null || s.months === 0) return null
+  const bits = [`${s.months} month${s.months === 1 ? '' : 's'}`]
+  if (s.fastest != null && s.slowest != null && s.fastest !== s.slowest) {
+    bits.push(`${s.fastest}–${s.slowest} days`)
+  }
+  if (s.early > 0) bits.push(`${s.early} paid early`)
+  return bits.join(' · ')
+}
+
+/**
+ * A rough reading, for colour.
+ *
+ * The cut-offs are deliberately generous: a chit is not a credit card, and
+ * a fortnight is normal. Red is for a pattern, not a bad month.
+ */
+export function speedTone(s: Speed | undefined): 'good' | 'fine' | 'slow' | 'none' {
+  if (!s || s.days == null) return 'none'
+  if (s.days <= 7) return 'good'
+  if (s.days <= 30) return 'fine'
+  return 'slow'
+}
