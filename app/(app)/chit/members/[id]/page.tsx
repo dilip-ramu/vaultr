@@ -4,6 +4,7 @@ import { redirect, notFound } from 'next/navigation'
 import ChitMemberDetail from '@/components/chit/ChitMemberDetail'
 import { summariseMember } from '@/lib/chit/memberSummary'
 import type { ChitMember } from '@/lib/chit/types'
+import { paymentSpeeds, speedLines } from '@/lib/chit/paymentSpeed'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,10 +41,10 @@ export default async function ChitMemberPage({ params }: Props) {
       .eq('user_id', uid),
     supabase.from('chit_receivables').select('group_id, member_id, month_number, amount, due_date, status')
       .eq('user_id', uid).eq('member_id', id),
-    supabase.from('chit_collections').select('group_id, member_id, month_number, amount, paid_date')
+    supabase.from('chit_collections').select('id, group_id, member_id, month_number, amount, paid_date, stats_days')
       .eq('user_id', uid).eq('member_id', id),
     supabase.from('chit_auctions')
-      .select('group_id, month_number, winner_member_id, bid_amount, net_payout, dividend_per_member, paid_at')
+      .select('group_id, month_number, winner_member_id, bid_amount, net_payout, dividend_per_member, paid_at, auction_date')
       .eq('user_id', uid),
     (member as ChitMember).referred_by_member_id
       ? supabase.from('chit_members').select('id, name, member_code')
@@ -67,8 +68,23 @@ export default async function ChitMemberPage({ params }: Props) {
     auctions: (auctions ?? []).filter((a: { group_id: string }) => myGroupIds.has(a.group_id)) as never,
   })
 
+  // How long they take to pay, and the months behind the figure. The first
+  // thing anybody does on seeing one number is ask which months.
+  const speedCollections = (payments ?? []) as {
+    id: string; member_id: string; group_id: string; month_number: number
+    paid_date: string | null; stats_days: number | null
+  }[]
+  const speedAuctions = (auctions ?? []) as { group_id: string; month_number: number; auction_date: string | null }[]
+  const speed = paymentSpeeds({ collections: speedCollections, auctions: speedAuctions }).get(id)
+  const lines = speedLines({ memberId: id, collections: speedCollections, auctions: speedAuctions })
+  const groupNames = Object.fromEntries(
+    ((groups ?? []) as { id: string; name: string }[]).map(g => [g.id, g.name]))
+
   return (
     <ChitMemberDetail
+      speed={speed}
+      speedLines={lines}
+      groupNames={groupNames}
       member={member as ChitMember}
       summary={summary}
       referrer={(referrer as { id: string; name: string; member_code: string | null } | null) ?? null}

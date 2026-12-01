@@ -8,6 +8,8 @@
 // the passbook the member is holding.
 
 import Link from 'next/link'
+import MemberPaysIn from './MemberPaysIn'
+import type { Speed, SpeedLine } from '@/lib/chit/paymentSpeed'
 import { ChevronLeft, Phone, MapPin, CreditCard, UserPlus, Users, ShieldCheck } from 'lucide-react'
 import type { ChitMember, ChitContact } from '@/lib/chit/types'
 import type { MemberSummary } from '@/lib/chit/memberSummary'
@@ -19,12 +21,16 @@ const inr = (n: number | null | undefined): string =>
 interface MemberRef { id: string; name: string; member_code: string | null }
 
 export default function ChitMemberDetail({
-  member, summary, referrer, referred,
+  member, summary, referrer, referred, speed, speedLines = [], groupNames = {},
 }: {
   member: ChitMember
   summary: MemberSummary
   referrer: MemberRef | null
   referred: MemberRef[]
+  /** How long they take to pay, and the months behind it. */
+  speed?: Speed
+  speedLines?: SpeedLine[]
+  groupNames?: Record<string, string>
 }) {
   return (
     <div className="w-full px-4 md:px-8 py-6 space-y-5">
@@ -34,6 +40,8 @@ export default function ChitMemberDetail({
       </Link>
 
       <MemberCredit memberId={member.id} />
+
+      <MemberPaysIn speed={speed} lines={speedLines} groupNames={groupNames} />
 
       {/* ── Who they are ─────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-start justify-between gap-3">

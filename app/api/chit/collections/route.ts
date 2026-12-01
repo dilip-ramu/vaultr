@@ -153,8 +153,33 @@ export async function PATCH(req: NextRequest) {
   try { body = await req.json() } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }) }
 
   const id = String(body.id ?? '')
-  const amount = Math.round(Number(body.amount) * 100) / 100
   if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 })
+
+  // ── How this month should count towards "how long they take to pay" ──
+  //
+  // A seat the operator took himself to fill a group is his own money moving
+  // between his own pockets, whenever it suited him. Counting it drags an
+  // average that is meant to describe customers. This says what the month
+  // counts as instead — normally zero days — and touches nothing else: not
+  // the amount, not the bank entry.
+  if ('statsDays' in body) {
+    const raw = body.statsDays
+    const statsDays = raw == null || raw === ''
+      ? null
+      : Math.max(0, Math.round(Number(raw)))
+    if (statsDays != null && !Number.isFinite(statsDays)) {
+      return NextResponse.json({ error: 'That is not a number of days.' }, { status: 400 })
+    }
+    const { data: row, error } = await supabase.from('chit_collections')
+      .update({ stats_days: statsDays })
+      .eq('id', id).eq('user_id', owner)
+      .select('id, stats_days').maybeSingle()
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    if (!row) return NextResponse.json({ error: 'Collection not found' }, { status: 404 })
+    return NextResponse.json({ ok: true, collection: row })
+  }
+
+  const amount = Math.round(Number(body.amount) * 100) / 100
   if (!Number.isFinite(amount) || amount <= 0) {
     return NextResponse.json({ error: 'Enter an amount greater than zero.' }, { status: 400 })
   }
