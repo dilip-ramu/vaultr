@@ -23,6 +23,7 @@ import { CheckCircle2, DollarSign, Clock, Loader2, Truck, FileText, Filter, Penc
 import { createClient } from '@/lib/supabase/client'
 import { downloadRouteAsTextPdf } from '@/lib/pdf/downloadElementPdf'
 import MarkPaidModal from '@/components/recoverables/invoices/MarkPaidModal'
+import CombinedReceiptModal, { type ReceiptInvoice } from './CombinedReceiptModal'
 import type { RecoverableInvoice } from '@/lib/recoverables/types'
 import { notify } from '@/components/shared/Toast'
 import { confirmDialog } from '@/components/shared/ConfirmDialog'
@@ -94,6 +95,10 @@ export default function UnifiedInvoicesClient({ invoices, reimbursableCustomerId
   const [payFor,     setPayFor]     = useState<RecoverableInvoice | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  // One payment covering several invoices. A customer pays once; entering it
+  // four times posts four bank entries and the statement shows one.
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [receiptOpen, setReceiptOpen] = useState(false)
   const [filterType,   setFilterType]   = useState<'all' | 'tax_invoice' | 'reimbursement'>('all')
   const [filterStatus, setFilterStatus] = useState<'all' | 'open' | 'paid'>('all')
 
@@ -199,6 +204,32 @@ export default function UnifiedInvoicesClient({ invoices, reimbursableCustomerId
     }
   }
 
+  /** Only an invoice with money still on it can be in a receipt. */
+  function settleable(inv: Invoice): boolean {
+    return inv.status !== 'paid' && inv.status !== 'cancelled' && inv.status !== 'draft'
+  }
+
+  function togglePick(id: string) {
+    setPicked(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
+
+  const pickedInvoices: ReceiptInvoice[] = useMemo(() =>
+    filtered.filter(i => picked.has(i.id) && settleable(i)).map(i => ({
+      id: i.id,
+      invoice_number: i.invoice_number,
+      invoice_date: String(i.invoice_date ?? '').slice(0, 10),
+      customer_name: i.customer_name,
+      currency: i.currency || 'INR',
+      outstanding: Number(i.balance_due ?? i.total) || 0,
+    })), [filtered, picked])
+
+  const pickedTotal = pickedInvoices.reduce((t, i) => t + i.outstanding, 0)
+  const pickedCurrency = pickedInvoices[0]?.currency ?? 'INR'
+
   // Totals for the current filter view.
   const totals = useMemo(() => {
     const t = { count: filtered.length, total: 0, outstanding: 0 }
@@ -294,6 +325,8 @@ export default function UnifiedInvoicesClient({ invoices, reimbursableCustomerId
               onDelete={handleDelete}
               onDownload={handleDownload}
               downloading={downloadingId === inv.id}
+              picked={picked.has(inv.id)}
+              onPick={settleable(inv) ? () => togglePick(inv.id) : undefined}
               editHref={editHref(inv)}
               marking={markingId  === inv.id}
               deleting={deletingId === inv.id}
@@ -310,6 +343,45 @@ export default function UnifiedInvoicesClient({ invoices, reimbursableCustomerId
           onClose={() => setPayFor(null)}
           onSaved={() => { setPayFor(null); router.refresh() }}
         />
+      )}
+
+      {/* One payment across the ticked invoices. */}
+      {receiptOpen && pickedInvoices.length > 0 && (
+        <CombinedReceiptModal
+          invoices={pickedInvoices}
+          onClose={() => setReceiptOpen(false)}
+          onSaved={() => { setReceiptOpen(false); setPicked(new Set()); router.refresh() }}
+        />
+      )}
+
+      {/* The bar that appears once something is ticked. Sits above the tab
+          bar so it cannot hide the thing you are about to press. */}
+      {pickedInvoices.length > 0 && !receiptOpen && (
+        <div className="fixed left-0 right-0 bottom-0 z-40 px-4 pb-4 pointer-events-none">
+          <div className="mx-auto max-w-3xl rounded-2xl shadow-2xl px-4 py-3 flex items-center justify-between gap-3 pointer-events-auto"
+            style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+            <div className="min-w-0">
+              <p className="text-[13px] font-bold" style={{ color: 'var(--text)' }}>
+                {pickedInvoices.length} invoice{pickedInvoices.length === 1 ? '' : 's'} ticked
+              </p>
+              <p className="text-[11.5px] truncate" style={{ color: 'var(--text-muted)' }}>
+                {pickedCurrency === 'INR' ? fmtCur(pickedTotal, 'INR') : `${pickedCurrency} ${pickedTotal.toLocaleString('en-IN')}`} owed · one bank entry, their numbers on it
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button onClick={() => setPicked(new Set())}
+                className="px-3 py-2 rounded-xl text-[12.5px] font-bold"
+                style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
+                Clear
+              </button>
+              <button onClick={() => setReceiptOpen(true)}
+                className="px-3.5 py-2 rounded-xl text-white text-[12.5px] font-bold"
+                style={{ background: 'var(--brand)' }}>
+                Record one payment
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
@@ -337,7 +409,7 @@ function FilterPill({
 
 function InvoiceRow({
   invoice, isReimbursableCustomer, onMarkPaid, onDelete, onDownload, editHref,
-  marking, deleting, downloading,
+  marking, deleting, downloading, picked, onPick,
 }: {
   invoice: Invoice
   isReimbursableCustomer: boolean
@@ -348,6 +420,9 @@ function InvoiceRow({
   marking:    boolean
   deleting:   boolean
   downloading: boolean
+  picked:     boolean
+  /** Absent on an invoice with nothing left to pay. */
+  onPick?:    () => void
 }) {
   const isReimbursement = invoice.invoice_type === 'reimbursement'
   const isPaid          = invoice.status === 'paid'
@@ -361,6 +436,12 @@ function InvoiceRow({
 
   return (
     <div className="flex items-center gap-3 px-4 py-3 rounded-xl" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+      {/* Tick it to put it in one combined payment. Missing on an invoice
+          that is already paid or cancelled — there is nothing to settle. */}
+      <input type="checkbox" checked={picked} onChange={() => onPick?.()} disabled={!onPick}
+        className="shrink-0 disabled:opacity-25"
+        title={onPick ? 'Include in one payment' : 'Nothing left to pay on this one'} />
+
       {/* Type icon */}
       <div
         className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
