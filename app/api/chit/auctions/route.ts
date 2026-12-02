@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { auctionDateProblem, outOfOrderNote, dateChangeWords } from '@/lib/chit/auctionDate'
 import { createClient } from '@/lib/supabase/server'
 import { resolveChitAccess, ledgerClient, CAN, forbidden } from '@/lib/chit/access'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -139,6 +140,48 @@ export async function PATCH(req: NextRequest) {
   let body: Record<string, unknown>
   try { body = await req.json() } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }) }
   const id = String(body.id ?? '')
+
+  // ── Correcting the date an auction was held on ────────────────────────
+  //
+  // Separate from re-conducting the month, and allowed AFTER the payout.
+  // Re-conducting recalculates money that has already left the account;
+  // a date does not. Three auctions keyed in on one evening all carry that
+  // evening's date, every member then looks like they paid early, and the
+  // moment somebody notices is usually after the payouts have gone out.
+  if ('auction_date' in body && !body.account_id) {
+    if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
+
+    const { data: row } = await supabase.from('chit_auctions')
+      .select('id, group_id, month_number, auction_date').eq('id', id).eq('user_id', owner).maybeSingle()
+    if (!row) return NextResponse.json({ error: 'Auction not found' }, { status: 404 })
+
+    const { data: g } = await supabase.from('chit_groups')
+      .select('start_date').eq('id', row.group_id).eq('user_id', owner).maybeSingle()
+
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    const check = auctionDateProblem(body.auction_date, {
+      today, startDate: (g?.start_date as string | null) ?? null,
+    })
+    if (!check.ok) return NextResponse.json({ error: check.reason }, { status: 400 })
+
+    const { data: siblings } = await supabase.from('chit_auctions')
+      .select('month_number, auction_date')
+      .eq('group_id', row.group_id).eq('user_id', owner).neq('id', id)
+
+    const { error } = await supabase.from('chit_auctions')
+      .update({ auction_date: check.date }).eq('id', id).eq('user_id', owner)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+    return NextResponse.json({
+      ok: true,
+      auction_date: check.date,
+      note: dateChangeWords((row.auction_date as string | null) ?? null, check.date as string),
+      warning: outOfOrderNote(
+        Number(row.month_number), check.date as string,
+        (siblings ?? []) as { month_number: number; auction_date: string | null }[]),
+    })
+  }
+
   const accountId = String(body.account_id ?? '')
   if (!id || !accountId) return NextResponse.json({ error: 'id and account_id required' }, { status: 400 })
 

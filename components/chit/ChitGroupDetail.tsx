@@ -805,6 +805,13 @@ function AuctionsTab({ group, params, months, members, accounts, defaultAccountI
                   <p className="text-xs" style={{ color: 'var(--text-faint)' }}>
                     bid {inr(a.bid_amount)} · commission {inr(a.commission)} · dividend {inr(a.dividend_per_member)}/member
                   </p>
+                  {/* THE DATE IT WAS HELD, EDITABLE — even after the payout.
+                      Three months keyed in on one evening all carry that
+                      evening's date, and every member then reads as having
+                      paid early. The payout is money and stays locked; a
+                      date is a fact about the past and gets corrected. */}
+                  <AuctionDate auction={a} onSaved={(d) => onChange(auctions.map(x =>
+                    x.id === a.id ? { ...x, auction_date: d } : x))} />
                 </div>
                 <div className="text-right flex items-center gap-3">
                   <div>
@@ -1857,5 +1864,47 @@ function ReceivablesTab({ group, installment, months, members, auctions, account
           onDone={c => { onChange([c, ...collections]); setCollectFor(null) }} />
       )}
     </div>
+  )
+}
+
+/** The date an auction was held, corrected in place. */
+function AuctionDate({ auction, onSaved }: {
+  auction: ChitAuction
+  onSaved: (date: string) => void
+}) {
+  const [value, setValue] = useState(String(auction.auction_date ?? '').slice(0, 10))
+  const [busy, setBusy] = useState(false)
+
+  async function save(next: string) {
+    if (!next || next === String(auction.auction_date ?? '').slice(0, 10)) return
+    setBusy(true)
+    try {
+      const res = await fetch('/api/chit/auctions', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: auction.id, auction_date: next }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        notify(json.error ?? 'Could not change the date', 'error')
+        setValue(String(auction.auction_date ?? '').slice(0, 10))
+        return
+      }
+      onSaved(next)
+      // The warning is said as well as the result: a month out of order is
+      // worth a second look, and is still saved.
+      notify([json.note, json.warning].filter(Boolean).join(' '), 'success')
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <label className="inline-flex items-center gap-1.5 mt-1 text-[11px]" style={{ color: 'var(--text-faint)' }}>
+      held
+      <input type="date" value={value} max={new Date().toISOString().slice(0, 10)}
+        disabled={busy}
+        onChange={e => setValue(e.target.value)}
+        onBlur={e => save(e.target.value)}
+        className="px-1.5 py-0.5 rounded-md border text-[11px] disabled:opacity-50"
+        style={{ background: 'var(--surface-2)', borderColor: 'var(--border)', color: 'var(--text)' }} />
+    </label>
   )
 }
