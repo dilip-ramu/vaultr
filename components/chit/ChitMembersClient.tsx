@@ -197,69 +197,50 @@ export default function ChitMembersClient({ initialMembers, speeds = {} }: {
           <p className="px-4 py-8 text-center text-sm" style={{ color: 'var(--text-faint)' }}>No members yet.</p>
         )}
         {filtered.map((m, i) => (
-          <div key={m.id} className="flex items-center gap-3 px-4 py-3"
+          // ONE ROW ON A COMPUTER, TWO ON A PHONE.
+          //
+          // Eight controls, an avatar and a name in one line needs about
+          // 560px. On a 390px phone the name was crushed to three letters
+          // and the buttons ran off the edge. So below sm the figure and
+          // the buttons drop to their own line under the name, indented to
+          // clear the avatar, and nothing is hidden or taken away.
+          <div key={m.id} className="px-4 py-3"
             style={{ borderTop: i > 0 ? '1px solid var(--border)' : undefined }}>
-            <MemberAvatar id={m.id} name={m.name}
-              hasPhoto={Boolean((m as { photo_path?: string | null }).photo_path)} />
-            <Link href={`/chit/members/${m.id}`} className="min-w-0 flex-1 group">
-              <p className="text-sm font-bold truncate flex items-center gap-2" style={{ color: 'var(--text)' }}>
-                <span className="group-hover:underline underline-offset-2">{m.name}</span>
-                {m.member_code && (
-                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0"
-                    style={{ color: 'var(--brand)', background: 'color-mix(in srgb, var(--brand) 12%, transparent)' }}>
-                    {m.member_code}
-                  </span>
-                )}
-              </p>
-              <p className="text-xs flex items-center gap-1.5" style={{ color: 'var(--text-faint)' }}>
-                {m.phone && <><Phone className="w-3 h-3" />{m.phone}</>}
-                {m.pan && <span>· PAN {m.pan}</span>}
-              </p>
-            </Link>
-            {/* HOW LONG THEY TAKE TO PAY.
-                From the auction of a month to the day it was cleared,
-                averaged over every month of every seat they hold. The one
-                number that says what a member is like to deal with. */}
-            <PaysIn speed={speeds[m.id]} />
+            <div className="flex items-center gap-3">
+              <MemberAvatar id={m.id} name={m.name}
+                hasPhoto={Boolean((m as { photo_path?: string | null }).photo_path)} />
+              <Link href={`/chit/members/${m.id}`} className="min-w-0 flex-1 group">
+                <p className="text-sm font-bold truncate flex items-center gap-2" style={{ color: 'var(--text)' }}>
+                  <span className="group-hover:underline underline-offset-2 truncate">{m.name}</span>
+                  {m.member_code && (
+                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0"
+                      style={{ color: 'var(--brand)', background: 'color-mix(in srgb, var(--brand) 12%, transparent)' }}>
+                      {m.member_code}
+                    </span>
+                  )}
+                </p>
+                <p className="text-xs flex items-center gap-1.5 truncate" style={{ color: 'var(--text-faint)' }}>
+                  {m.phone && <><Phone className="w-3 h-3 shrink-0" />{m.phone}</>}
+                  {m.pan && <span className="truncate">· PAN {m.pan}</span>}
+                </p>
+              </Link>
 
-            {/* Portal access. Deliberately three separate controls: switching
-                access on is not the same as sending a link, and revoking is not
-                the same as switching off. */}
-            {m.portal_enabled ? (
-              <>
-                <button onClick={() => portalAction(m.id, 'invite')} disabled={busyPortal === m.id}
-                  title="Send a one-time login link on WhatsApp"
-                  className="p-1.5 disabled:opacity-40" style={{ color: 'var(--brand)' }}>
-                  <Link2 className="w-4 h-4" />
-                </button>
-                <button onClick={() => portalAction(m.id, 'revoke')} disabled={busyPortal === m.id}
-                  title="Sign this member out of every device"
-                  className="p-1.5 disabled:opacity-40" style={{ color: 'var(--text-faint)' }}>
-                  <LogOut className="w-4 h-4" />
-                </button>
-                {/* A forgotten PIN had no way out: a fresh link does not clear
-                    it. This does, and signs every device out with it. */}
-                <button onClick={() => portalAction(m.id, 'clear_pin')} disabled={busyPortal === m.id}
-                  title="Clear their PIN — they set a new one next time they open their link"
-                  className="p-1.5 disabled:opacity-40" style={{ color: 'var(--text-faint)' }}>
-                  <KeyRound className="w-4 h-4" />
-                </button>
-                <button onClick={() => portalAction(m.id, 'disable')} disabled={busyPortal === m.id}
-                  className="text-[10px] font-extrabold uppercase tracking-wide px-2 py-1 rounded-full disabled:opacity-40"
-                  style={{ color: 'var(--income)', background: 'color-mix(in srgb, var(--income) 14%, transparent)' }}>
-                  Portal on
-                </button>
-              </>
-            ) : (
-              <button onClick={() => portalAction(m.id, 'enable')} disabled={busyPortal === m.id}
-                title="Allow this member to sign in to the read-only portal"
-                className="text-[10px] font-extrabold uppercase tracking-wide px-2 py-1 rounded-full disabled:opacity-40"
-                style={{ color: 'var(--text-faint)', border: '1px solid var(--border)' }}>
-                Portal off
-              </button>
-            )}
-            <button onClick={() => setEditing(m)} className="p-1.5" style={{ color: 'var(--text-faint)' }}><Pencil className="w-4 h-4" /></button>
-            <button onClick={() => remove(m.id)} className="p-1.5" style={{ color: 'var(--expense)' }}><Trash2 className="w-4 h-4" /></button>
+              {/* Computer and tablet: everything stays on the one line. */}
+              <div className="hidden sm:flex items-center gap-1 shrink-0">
+                <PaysIn speed={speeds[m.id]} />
+                <MemberRowActions m={m} busyPortal={busyPortal}
+                  onPortal={portalAction} onEdit={setEditing} onRemove={remove} />
+              </div>
+            </div>
+
+            {/* Phone: the second line, under the name. */}
+            <div className="flex sm:hidden items-center justify-between gap-2 mt-2 pl-[52px]">
+              <PaysInInline speed={speeds[m.id]} />
+              <div className="flex items-center gap-0.5 shrink-0">
+                <MemberRowActions m={m} busyPortal={busyPortal}
+                  onPortal={portalAction} onEdit={setEditing} onRemove={remove} />
+              </div>
+            </div>
           </div>
         ))}
       </div>
@@ -622,5 +603,77 @@ function PaysIn({ speed }: { speed?: Speed }) {
             : `to pay · ${speed.months}m`}
       </p>
     </div>
+  )
+}
+
+/**
+ * The controls on a member's row: portal, edit, delete.
+ *
+ * Pulled out because the row shows them in two places — on the line on a
+ * computer, under the name on a phone — and two copies of eight buttons is
+ * two chances to fix one and forget the other.
+ */
+function MemberRowActions({ m, busyPortal, onPortal, onEdit, onRemove }: {
+  m: ChitMember
+  busyPortal: string | null
+  onPortal: (id: string, action: 'enable' | 'disable' | 'invite' | 'revoke' | 'clear_pin') => void
+  onEdit: (m: ChitMember) => void
+  onRemove: (id: string) => void
+}) {
+  return (
+    <>
+      {/* Portal access. Deliberately separate controls: switching access on
+          is not the same as sending a link, and revoking is not the same as
+          switching off. */}
+      {m.portal_enabled ? (
+        <>
+          <button onClick={() => onPortal(m.id, 'invite')} disabled={busyPortal === m.id}
+            title="Send a one-time login link on WhatsApp"
+            className="p-1.5 disabled:opacity-40" style={{ color: 'var(--brand)' }}>
+            <Link2 className="w-4 h-4" />
+          </button>
+          <button onClick={() => onPortal(m.id, 'revoke')} disabled={busyPortal === m.id}
+            title="Sign this member out of every device"
+            className="p-1.5 disabled:opacity-40" style={{ color: 'var(--text-faint)' }}>
+            <LogOut className="w-4 h-4" />
+          </button>
+          {/* A forgotten PIN had no way out: a fresh link does not clear it.
+              This does, and signs every device out with it. */}
+          <button onClick={() => onPortal(m.id, 'clear_pin')} disabled={busyPortal === m.id}
+            title="Clear their PIN — they set a new one next time they open their link"
+            className="p-1.5 disabled:opacity-40" style={{ color: 'var(--text-faint)' }}>
+            <KeyRound className="w-4 h-4" />
+          </button>
+          <button onClick={() => onPortal(m.id, 'disable')} disabled={busyPortal === m.id}
+            className="text-[10px] font-extrabold uppercase tracking-wide px-2 py-1 rounded-full disabled:opacity-40 shrink-0"
+            style={{ color: 'var(--income)', background: 'color-mix(in srgb, var(--income) 14%, transparent)' }}>
+            Portal on
+          </button>
+        </>
+      ) : (
+        <button onClick={() => onPortal(m.id, 'enable')} disabled={busyPortal === m.id}
+          title="Allow this member to sign in to the read-only portal"
+          className="text-[10px] font-extrabold uppercase tracking-wide px-2 py-1 rounded-full disabled:opacity-40 shrink-0"
+          style={{ color: 'var(--text-faint)', border: '1px solid var(--border)' }}>
+          Portal off
+        </button>
+      )}
+      <button onClick={() => onEdit(m)} className="p-1.5" style={{ color: 'var(--text-faint)' }}><Pencil className="w-4 h-4" /></button>
+      <button onClick={() => onRemove(m.id)} className="p-1.5" style={{ color: 'var(--expense)' }}><Trash2 className="w-4 h-4" /></button>
+    </>
+  )
+}
+
+/** The pays-in figure on a phone: one line, no column to line up with. */
+function PaysInInline({ speed }: { speed?: Speed }) {
+  const tone = speedTone(speed)
+  const colour = tone === 'slow' ? 'var(--expense)'
+    : tone === 'good' ? 'var(--income)'
+    : tone === 'fine' ? 'var(--text)' : 'var(--text-faint)'
+  return (
+    <span className="text-[11.5px] truncate" style={{ color: 'var(--text-faint)' }}>
+      pays in <b style={{ color: colour }}>{speedWords(speed)}</b>
+      {speed?.months ? ` · ${speed.months}m` : ''}
+    </span>
   )
 }
