@@ -228,11 +228,16 @@ export default function EmailSetupClient({ initialIntegration, initialSenders, a
         ) : (
           <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
             {senders.map(s => (
-              <div key={s.id} className="px-5 py-3 flex flex-wrap items-center gap-3" style={{ opacity: s.is_active ? 1 : 0.55 }}>
-                <div className="flex-1 min-w-0">
+              // The address shares a wrapped line with two checkboxes, a
+              // select and a delete, so at 390px "in.ebilling@dhl.com" was
+              // squeezed into 39px. It gets a line of its own below sm and
+              // the controls wrap underneath it.
+              <div key={s.id} className="px-5 py-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3" style={{ opacity: s.is_active ? 1 : 0.55 }}>
+                <div className="w-full sm:w-auto sm:flex-1 min-w-0">
                   <p className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>{s.email}</p>
                   {s.name && <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>{s.name}</p>}
                 </div>
+                <div className="flex flex-wrap items-center gap-3">
                 <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text)' }}>
                   <input type="checkbox" checked={s.is_document} onChange={e => patchSender(s.id, { is_document: e.target.checked })} />
                   Supplier
@@ -259,6 +264,7 @@ export default function EmailSetupClient({ initialIntegration, initialSenders, a
                 <button onClick={() => deleteSender(s.id)} className="p-1.5 rounded-lg hover:bg-[var(--surface-2)]" title="Delete">
                   <Trash2 className="w-3.5 h-3.5 text-[var(--expense)]" />
                 </button>
+                </div>
               </div>
             ))}
           </div>

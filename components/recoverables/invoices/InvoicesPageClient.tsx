@@ -301,7 +301,10 @@ function BatchCard({
           <UploadCloud className="w-4 h-4" style={{ color: 'var(--brand)' }} />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium truncate" style={{ color: 'var(--text)' }}>{batch.name}</p>
+          {/* A batch is named after its date range — "27.05.2026 to
+              21.07.2026" — which truncate cut in half on a phone. It wraps
+              instead; two short lines beat half a date. */}
+          <p className="text-sm font-medium break-words sm:truncate" style={{ color: 'var(--text)' }}>{batch.name}</p>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
             {fmtDate(batch.import_date)} · {batch.row_count} shipments
             {batch.reference_count > 0 && ` · ${batch.reference_count} refs`}
