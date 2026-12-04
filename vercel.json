@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/chit-outbox",
       "schedule": "20 3 * * *"
+    },
+    {
+      "path": "/api/cron/morning-refresh",
+      "schedule": "38 1 * * *"
     }
   ]
 }
