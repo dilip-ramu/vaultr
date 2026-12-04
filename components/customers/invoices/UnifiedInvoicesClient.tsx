@@ -435,7 +435,15 @@ function InvoiceRow({
   const cascadedByReimbursement = !isReimbursement && isReimbursableCustomer
 
   return (
-    <div className="flex items-center gap-3 px-4 py-3 rounded-xl" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+    // ONE LINE ON A COMPUTER, TWO ON A PHONE.
+    //
+    // A tick box, a type icon, the number, two badges, the customer, the
+    // date, the amount and four controls need about 620px. At 390 the
+    // number broke across two lines, the customer name went one word per
+    // line, and the amount landed on top of the status chip. Below sm the
+    // amount and the controls drop to their own line instead.
+    <div className="px-4 py-3 rounded-xl" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+    <div className="flex items-center gap-3">
       {/* Tick it to put it in one combined payment. Missing on an invoice
           that is already paid or cancelled — there is nothing to settle. */}
       <input type="checkbox" checked={picked} onChange={() => onPick?.()} disabled={!onPick}
@@ -455,7 +463,7 @@ function InvoiceRow({
       {/* Main body */}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-semibold" style={{ color: 'var(--text)' }}>{invoice.invoice_number}</span>
+          <span className="text-sm font-semibold whitespace-nowrap" style={{ color: 'var(--text)' }}>{invoice.invoice_number}</span>
           <span
             className="text-[10px] px-1.5 py-0.5 rounded font-semibold uppercase tracking-widest"
             style={{
@@ -478,7 +486,7 @@ function InvoiceRow({
       </div>
 
       {/* Amount */}
-      <div className="text-right shrink-0">
+      <div className="hidden sm:block text-right shrink-0">
         <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>{fmtCur(Number(invoice.total), invoice.currency)}</p>
         {!isPaid && invoice.balance_due > 0 && (
           <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>{fmtCur(Number(invoice.balance_due), invoice.currency)} due</p>
@@ -486,7 +494,7 @@ function InvoiceRow({
       </div>
 
       {/* Actions — Mark paid + Edit + Delete */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="hidden sm:flex items-center gap-1 shrink-0">
         {canMarkPaid && (
           <button
             onClick={() => onMarkPaid(invoice)}
@@ -537,6 +545,51 @@ function InvoiceRow({
             : <Trash2 className="w-3.5 h-3.5 " />}
         </button>
       </div>
+    </div>
+
+    {/* Phone: the amount and the controls, under the invoice. */}
+    <div className="flex sm:hidden items-center justify-between gap-2 mt-2 pl-[2.75rem]">
+      <p className="text-sm font-semibold shrink-0" style={{ color: 'var(--text)' }}>
+        {fmtCur(Number(invoice.total), invoice.currency)}
+        {!isPaid && invoice.balance_due > 0 && (
+          <span className="text-[10px] font-normal ml-1.5" style={{ color: 'var(--text-muted)' }}>
+            {fmtCur(Number(invoice.balance_due), invoice.currency)} due
+          </span>
+        )}
+      </p>
+      <div className="flex items-center gap-0.5 shrink-0">
+        {canMarkPaid && (
+          <button
+            onClick={() => onMarkPaid(invoice)}
+            disabled={marking}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
+            style={{
+              background: cascadedByReimbursement ? 'var(--surface)' : 'var(--brand)',
+              color:      cascadedByReimbursement ? 'var(--text-muted)' : '#fff',
+              border:     cascadedByReimbursement ? '1px solid var(--border)' : 'none',
+            }}
+          >
+            {marking ? <Loader2 className="w-3.5 h-3.5 animate-spin inline" /> : 'Mark paid'}
+          </button>
+        )}
+        <button onClick={() => onDownload(invoice)} disabled={downloading}
+          className="w-8 h-8 flex items-center justify-center rounded-lg disabled:opacity-50"
+          title={`Download ${invoice.invoice_number} as PDF`}>
+          {downloading
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--text-muted)' }} />
+            : <Download className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />}
+        </button>
+        <Link href={editHref} className="w-8 h-8 flex items-center justify-center rounded-lg" title="Edit invoice">
+          <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+        </Link>
+        <button onClick={() => onDelete(invoice)} disabled={deleting}
+          className="w-8 h-8 flex items-center justify-center rounded-lg disabled:opacity-50" title="Delete invoice">
+          {deleting
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--expense)' }} />
+            : <Trash2 className="w-3.5 h-3.5 " />}
+        </button>
+      </div>
+    </div>
     </div>
   )
 }
