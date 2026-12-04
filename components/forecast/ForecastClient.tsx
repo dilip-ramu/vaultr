@@ -98,15 +98,27 @@ export default function ForecastClient({ forecast }: { forecast: Forecast }) {
                 const meta = KIND_META[it.kind]
                 const Icon = meta.icon
                 return (
-                  <div key={i} className="flex items-center gap-3 text-sm">
-                    <Icon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-faint)' }} />
-                    <span className="w-14 shrink-0 text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {formatDateShort(it.date)}
-                    </span>
-                    <span className="flex-1 truncate" style={{ color: 'var(--text)' }}>{it.label}</span>
-                    <span className={it.direction === 'in' ? 'amount-income' : 'amount-expense'}>
-                      {it.direction === 'in' ? '+' : '−'}{fmt(it.amount)}
-                    </span>
+                  // A date, a name and an amount on one 390px line leaves
+                  // about 120px for the name, so "Commission · HPQ6098A"
+                  // became "Commission · HPQ6…" on every row. Below sm the
+                  // amount drops under the name, which costs a line and
+                  // keeps the name.
+                  <div key={i} className="text-sm">
+                    <div className="flex items-center gap-3">
+                      <Icon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-faint)' }} />
+                      <span className="w-14 shrink-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                        {formatDateShort(it.date)}
+                      </span>
+                      <span className="flex-1 min-w-0 truncate" style={{ color: 'var(--text)' }}>{it.label}</span>
+                      <span className={`hidden sm:inline shrink-0 ${it.direction === 'in' ? 'amount-income' : 'amount-expense'}`}>
+                        {it.direction === 'in' ? '+' : '−'}{fmt(it.amount)}
+                      </span>
+                    </div>
+                    <div className="sm:hidden pl-[3.4rem]">
+                      <span className={it.direction === 'in' ? 'amount-income' : 'amount-expense'}>
+                        {it.direction === 'in' ? '+' : '−'}{fmt(it.amount)}
+                      </span>
+                    </div>
                   </div>
                 )
               })}
