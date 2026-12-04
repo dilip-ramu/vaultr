@@ -470,6 +470,8 @@ export default function OrderSheet(p: Props) {
           </div>
           <Link href={`/orders/${order.id}/edit`} className="text-[12px] font-bold" style={{ color: 'var(--brand)' }}>Edit lines</Link>
         </div>
+        {/* A table on a phone scrolls sideways. Squashing the columns instead is how a figure ends up unreadable. */}
+        <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr style={{ background: 'var(--surface-2)' }}>
             {['Item', 'Qty', 'Shipped', 'Balance', `Sell (${order.currency})`, 'Cost (₹)', 'Margin'].map((h, i) => (
@@ -505,6 +507,7 @@ export default function OrderSheet(p: Props) {
             })}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* ── Packing ─────────────────────────────────────────────────────── */}
@@ -597,6 +600,8 @@ export default function OrderSheet(p: Props) {
           </p>
         )}
 
+        {/* A table on a phone scrolls sideways. Squashing the columns instead is how a figure ends up unreadable. */}
+        <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr style={{ background: 'var(--surface-2)' }}>
@@ -653,6 +658,7 @@ export default function OrderSheet(p: Props) {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* ── What really happened ────────────────────────────────────────

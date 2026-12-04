@@ -200,7 +200,7 @@ export default function ContractsClient({ initialTemplates, companies, designati
             <p className="text-sm" style={{ color: 'var(--text-muted)' }}>No contract template yet.</p>
           </div>
         ) : (
-          <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+          <div className="rounded-xl border overflow-x-auto" style={{ borderColor: 'var(--border)' }}>
             <table className="w-full text-sm">
               <thead><tr style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
                 <th className="text-left px-4 py-2.5 font-medium">Company</th>

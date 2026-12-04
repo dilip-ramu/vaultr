@@ -314,6 +314,8 @@ export default function AccountDetailClient({ account: initialAccount, recentTra
             <div className="px-5 py-8 text-center text-sm" style={{ color: 'var(--text-faint)' }}>No transactions yet</div>
           ) : (
             <div>
+              {/* A table on a phone scrolls sideways. Squashing the columns instead is how a figure ends up unreadable. */}
+              <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border)' }}>
@@ -344,6 +346,7 @@ export default function AccountDetailClient({ account: initialAccount, recentTra
                   </tr>
                 </tbody>
               </table>
+              </div>
             </div>
           )
         ) : (

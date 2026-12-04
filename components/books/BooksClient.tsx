@@ -209,6 +209,8 @@ export default function BooksClient({ accounts, transactions, categories, assets
             ? <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full" style={{ color: 'var(--income)', background: 'color-mix(in srgb, var(--income) 12%, transparent)' }}><Check className="w-3.5 h-3.5" /> In balance</span>
             : <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full" style={{ color: 'var(--expense)', background: 'color-mix(in srgb, var(--expense) 12%, transparent)' }}><AlertTriangle className="w-3.5 h-3.5" /> Off by {inr(Math.abs(books.trial.totalDebit - books.trial.totalCredit))}</span>}
         </div>
+        {/* A table on a phone scrolls sideways. Squashing the columns instead is how a figure ends up unreadable. */}
+        <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr style={{ background: 'var(--surface-2)' }}>
@@ -241,6 +243,7 @@ export default function BooksClient({ accounts, transactions, categories, assets
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* P&L */}
@@ -328,6 +331,8 @@ export default function BooksClient({ accounts, transactions, categories, assets
                 <button onClick={() => setDrill(null)} className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}><X className="w-4 h-4" /></button>
               </div>
               <div className="overflow-y-auto">
+                {/* A table on a phone scrolls sideways. Squashing the columns instead is how a figure ends up unreadable. */}
+                <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead><tr style={{ background: 'var(--surface-2)' }}>
                     <th className="px-5 py-2 text-left text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>Date</th>
@@ -352,6 +357,7 @@ export default function BooksClient({ accounts, transactions, categories, assets
                     </tr>
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           </div>
